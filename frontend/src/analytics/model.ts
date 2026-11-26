@@ -1,0 +1,18 @@
+import type { Category, Week } from '../radar/model';
+export interface Aggregate {total:number;oportunidades:number;travadas:number;potenciais:number;novas:number;nomes_distintos:number;atual:string|null;potencial:string|null;incremento:string|null;campanha:string|null;n_atual:number;n_potencial:number;n_incremento:number;n_campanha:number;registros_financeiros:number}
+export interface RecordRow {id:string;resposta_id:string;nome_conta:string;nome_normalizado:string;categoria:Category;executivo_id:string;executivo_nome:string;semana_id:string;ano_iso:number;semana_iso:number;data_inicio:string;data_fim:string;status:string;timezone:string;observacao:string|null;valor_atual_mensal:string|null;valor_potencial_mensal:string|null;incremento_mensal:string|null;valor_campanha:string|null;registrado_em:string;atualizado_em:string;associacao?:string;alteracoes?:string[]}
+export interface Fill {previstos:number;respondidos:number;pendentes:number;dispensados:number;taxa:number|null;ultima_atualizacao:string|null}
+export interface Evolution extends Omit<Aggregate,'oportunidades'|'travadas'|'potenciais'|'novas'> {data_inicio:string;rotulo:string;semana_id:string|null;status:string|null;respondidos:number;oportunidades:number|null;travadas:number|null;potenciais:number|null;novas:number|null}
+export interface Comparison {disponivel:boolean;motivo?:string;semana_anterior_id?:string|null;cobertura:number;respostas:number;total:number;contagens?:Record<string,number>;itens:{tipo:string;atual:RecordRow|null;anterior:RecordRow|null;alteracoes:string[]}[]}
+export interface DashboardData {semana:Week|null;preenchimento:Fill;totais:Aggregate;anterior:{semana:Week;preenchimento:Fill;totais:Aggregate}|null;periodo:{inicio:string;fim:string};evolucao:Evolution[];top:Record<'potencial'|'incremento'|'campanha',RecordRow[]>;nomes_sobrepostos:number;resumo:string[];comparativo:Comparison}
+export interface Options {anos:number[];semanas:Week[];executivos:{id:string;nome:string}[]}
+export interface Page<T> {total:number;itens:T[]}
+export interface Executive {executivo_id:string;nome:string;situacao:string;resposta_id:string|null;enviado_em:string|null;atualizado_em:string|null;total:number|null;oportunidades:number|null;travadas:number|null;potenciais:number|null;novas:number|null;atual:string|null;potencial:string|null;incremento:string|null;campanha:string|null}
+export const commercial=[{key:'oportunidades',category:'OPORTUNIDADES',label:'Oportunidades',color:'#2563a7'},{key:'travadas',category:'CONTAS_TRAVADAS',label:'Contas travadas',color:'#b71925'},{key:'potenciais',category:'POTENCIAL_INVESTIMENTO',label:'Potencial de investimento',color:'#27805b'},{key:'novas',category:'NOVAS_CONTAS_RADAR',label:'Novas contas no radar',color:'#7950a1'}] as const;
+export const financial=[{key:'atual',coverage:'n_atual',label:'Investimento mensal atual informado'},{key:'potencial',coverage:'n_potencial',label:'Investimento mensal potencial informado'},{key:'incremento',coverage:'n_incremento',label:'Incremento mensal estimado'},{key:'campanha',coverage:'n_campanha',label:'Campanhas e propostas pontuais'}] as const;
+export const comparisonLabels:Record<string,string>={RECORRENTE:'Recorrente',NOVA_OBSERVACAO:'Passou a aparecer',AUSENTE_NESTA_RESPOSTA:'Não apareceu nesta resposta',PRIMEIRA_OBSERVACAO:'Primeira observação disponível',AMBIGUA:'Correspondência ambígua'};
+export function variation(current:number,previous:number|null) {
+  if(previous===null) return 'Comparativo indisponível';
+  const delta=current-previous;
+  return `${delta>0?'+':''}${delta} registro(s) · ${previous===0?'sem base percentual':`${delta>0?'+':''}${(delta/previous*100).toLocaleString('pt-BR',{maximumFractionDigits:1})}%`}`;
+}

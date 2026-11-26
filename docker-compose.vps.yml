@@ -1,0 +1,104 @@
+name: radar-comercial-vps
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+x-app-env: &app-env
+  NODE_ENV: production
+  HOST: 0.0.0.0
+  PORT: 3001
+  DATABASE_URL: ${DATABASE_URL:?Configure app database URL}
+  PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Configure exact HTTPS frontend origin}
+  CORS_ORIGINS: ${PUBLIC_APP_URL:?Configure exact HTTPS frontend origin}
+  TRUSTED_PROXIES: ${RADAR_PROXY_GATEWAY:-10.204.80.1}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  SESSION_HOURS: ${SESSION_HOURS:-12}
+  TZ: America/Sao_Paulo
+  # Deliberately disabled for this deployment preparation, regardless of local SMTP credentials.
+  SMTP_ENABLED: "false"
+  EMAIL_MODE: disabled
+  AUTOMATION_ENABLED: "false"
+  INDIVIDUAL_LINKS_ENABLED: "false"
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      APP_DB_USER: ${APP_DB_USER:?}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+      TZ: America/Sao_Paulo
+    volumes:
+      - radar_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-app.sh:/docker-entrypoint-initdb.d/10-radar-app.sh:ro
+    networks: [database]
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1.0
+    shm_size: 128mb
+    logging: *logging
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  backend:
+    image: radar-backend:${APP_VERSION:-1.0.0}
+    build: {context: ., dockerfile: backend/Dockerfile}
+    environment: *app-env
+    ports: ["127.0.0.1:8070:3001"]
+    networks: [database, proxy]
+    depends_on: {postgres: {condition: service_healthy}}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 768m
+    cpus: 1.0
+    stop_grace_period: 50s
+    logging: *logging
+  migrate:
+    image: radar-backend:${APP_VERSION:-1.0.0}
+    environment: *app-env
+    command: [node, backend/dist/migrate.js]
+    profiles: [tools]
+    networks: [database]
+    depends_on: {postgres: {condition: service_healthy}}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    logging: *logging
+  backup:
+    image: radar-backup:${APP_VERSION:-1.0.0}
+    build: {context: ., dockerfile: infra/backup/Dockerfile}
+    profiles: [backup]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:?}
+      PGUSER: ${APP_DB_USER:?}
+      PGPASSWORD: ${APP_DB_PASSWORD:?}
+      BACKUP_RECIPIENT: ${BACKUP_RECIPIENT:-}
+      BACKUP_RETENTION_APPROVED: ${BACKUP_RETENTION_APPROVED:-false}
+      TZ: America/Sao_Paulo
+    volumes: ["${BACKUP_DIRECTORY:?}:/backups"]
+    networks: [database]
+    depends_on: {postgres: {condition: service_healthy}}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *logging
+networks:
+  database: {internal: true}
+  proxy:
+    ipam:
+      config:
+        - subnet: ${RADAR_PROXY_SUBNET:-10.204.80.0/24}
+          gateway: ${RADAR_PROXY_GATEWAY:-10.204.80.1}
+volumes:
+  radar_data:

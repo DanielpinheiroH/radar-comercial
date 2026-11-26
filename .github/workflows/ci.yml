@@ -1,0 +1,73 @@
+name: Radar CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: radar_test
+          POSTGRES_PASSWORD: fictitious-ci-only-password
+          POSTGRES_DB: radar_ci_test
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U radar_test -d radar_ci_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://radar_test:fictitious-ci-only-password@localhost:55432/radar_ci_test
+      TEST_DATABASE_URL: postgresql://radar_test:fictitious-ci-only-password@localhost:55432/radar_integration_test
+      CORS_ORIGINS: http://localhost:5174
+      SMTP_ENABLED: "false"
+      EMAIL_MODE: disabled
+      AUTOMATION_ENABLED: "false"
+      INDIVIDUAL_LINKS_ENABLED: "false"
+      LOG_LEVEL: silent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Create isolated integration database
+        run: node --input-type=module -e "import pg from 'pg'; const p=new pg.Pool({connectionString:process.env.DATABASE_URL}); await p.query('CREATE DATABASE radar_integration_test'); await p.end();"
+      - run: npm run migrate
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run test:integration
+      - run: npm run test:security
+      - run: npm run build
+      - run: npm run security:scan
+      - run: npm audit --audit-level=high
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - run: npm run test:performance
+      - name: Validate production images
+        run: |
+          docker build -f backend/Dockerfile -t radar-backend:ci .
+          docker build -f frontend/Dockerfile -t radar-frontend:ci .
+          docker build -f infra/backup/Dockerfile -t radar-backup:ci .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-test-evidence
+          path: |
+            playwright-report/
+            test-results/
+            .test-artifacts/screenshots/
+            .test-artifacts/slides/
+            .test-artifacts/accessibility.json
+            .test-artifacts/performance.json
+          retention-days: 7

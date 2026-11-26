@@ -1,0 +1,43 @@
+{
+  "name": "radar-comercial",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "build": "npm run build --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "lint": "eslint .",
+    "test": "npm run test -w backend",
+    "migrate": "npm run migrate -w backend",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "seed:executivos": "npm run seed:executivos -w backend",
+    "seed:admin": "npm run seed:admin -w backend",
+    "seed:config": "npm run seed:config -w backend",
+    "seed:all": "npm run seed:all -w backend",
+    "sessions:cleanup": "npm run sessions:cleanup -w backend",
+    "test:integration": "npm run test:integration -w backend",
+    "test:e2e": "playwright test",
+    "test:security": "tsx --test backend/test/security.test.ts",
+    "test:performance": "tsx scripts/performance.ts",
+    "security:scan": "node scripts/security-scan.mjs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^9.39.0",
+    "@playwright/test": "^1.65.1",
+    "concurrently": "^9.2.0",
+    "eslint": "^9.39.0",
+    "globals": "^16.4.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.46.0"
+  },
+  "type": "module"
+}

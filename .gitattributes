@@ -1,0 +1,2 @@
+# Keep migration checksums and executable shell scripts identical on Windows/Linux.
+* text=auto eol=lf

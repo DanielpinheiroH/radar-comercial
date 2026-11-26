@@ -1,0 +1,23 @@
+import { BrowserRouter, Route, Routes, Link } from 'react-router-dom';
+import { lazy, Suspense } from 'react';
+const Automacao=lazy(()=>import('./automation/Automacao').then(module=>({default:module.Automacao})));
+const Emails=lazy(()=>import('./automation/Emails').then(module=>({default:module.Emails})));
+import { Loading } from './ui';
+import { AuthProvider, Protected } from './auth';
+import { Layout } from './layout';
+import { Home } from './Home';
+import { Login } from './pages/Login';
+const Dashboard = lazy(() => import('./analytics/Dashboard').then(module => ({ default: module.Dashboard })));
+const History = lazy(() => import('./analytics/History').then(module => ({ default: module.History })));
+const AccountHistory = lazy(() => import('./analytics/History').then(module => ({ default: module.AccountHistory })));
+import { Executivos } from './pages/Executivos';
+import { Usuarios } from './pages/Usuarios';
+const Configuracoes=lazy(()=>import('./pages/Configuracoes').then(module=>({default:module.Configuracoes})));
+import { MeuPerfil } from './pages/MeuPerfil';
+const PresentationSetup = lazy(() => import('./presentation/PresentationSetup').then(module => ({ default: module.PresentationSetup })));
+const PresentationPlayer = lazy(() => import('./presentation/PresentationPlayer').then(module => ({ default: module.PresentationPlayer })));
+const Formulario = lazy(() => import('./pages/FormularioAutorizado').then(module => ({ default: module.Formulario })));
+const Semanas = lazy(() => import('./pages/Semanas').then(module => ({ default: module.Semanas })));
+const SemanaDetalhes = lazy(() => import('./pages/Semanas').then(module => ({ default: module.SemanaDetalhes })));
+const RespostaPage = lazy(() => import('./pages/Semanas').then(module => ({ default: module.RespostaPage })));
+export function App() { return <BrowserRouter><AuthProvider><Suspense fallback={<Loading />}><Routes><Route path="/" element={<Home />} /><Route path="/login" element={<Login />} /><Route path="/formulario" element={<Formulario />} /><Route element={<Protected />}><Route path="/apresentacao/exibir" element={<PresentationPlayer />} /><Route element={<Layout />}><Route path="/apresentacao" element={<PresentationSetup />} /><Route path="/dashboard" element={<Dashboard />} /><Route path="/historico" element={<History />} /><Route path="/historico/contas/:id" element={<AccountHistory />} /><Route path="/historico/semanas/:id" element={<Dashboard historical />} /><Route path="/meu-perfil" element={<MeuPerfil />} /><Route element={<Protected admin />}><Route path="/automacao" element={<Automacao />} /><Route path="/emails" element={<Emails />} /><Route path="/executivos" element={<Executivos />} /><Route path="/usuarios" element={<Usuarios />} /><Route path="/configuracoes" element={<Configuracoes />} /><Route path="/semanas" element={<Semanas />} /><Route path="/semanas/:id" element={<SemanaDetalhes />} /><Route path="/semanas/:id/respostas/:respostaId" element={<RespostaPage />} /><Route path="/semanas/:id/preencher/:executivoId" element={<RespostaPage />} /></Route></Route></Route><Route path="*" element={<div className="auth-check"><h1>Página não encontrada</h1><Link to="/dashboard">Voltar ao dashboard</Link></div>} /></Routes></Suspense></AuthProvider></BrowserRouter>; }

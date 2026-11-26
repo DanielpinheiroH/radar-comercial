@@ -1,0 +1,17 @@
+import { config } from 'dotenv';
+import { mkdir,writeFile,readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+config({quiet:true});
+const connection=process.env.TEST_DATABASE_URL;
+if(!connection||!/_test$/.test(new URL(connection).pathname)||new URL(connection).pathname===new URL(process.env.DATABASE_URL!).pathname)throw new Error('Banco E2E deve ser isolado.');
+Object.assign(process.env,{DATABASE_URL:connection,NODE_ENV:'test',HOST:'127.0.0.1',PORT:'3002',CORS_ORIGINS:'http://localhost:5175',EMAIL_MODE:'disabled',SMTP_ENABLED:'false',AUTOMATION_ENABLED:'false',LOG_LEVEL:'silent'});
+const {scenario}=await import('../backend/test/support/scenario.js');const fixture=await scenario(connection);const ids=await fixture.reset();
+await mkdir('.test-artifacts',{recursive:true});await writeFile('.test-artifacts/e2e.json',JSON.stringify({schema:fixture.schema,...ids}));await writeFile('.test-artifacts/clock.json',JSON.stringify({now:null}));await writeFile('.test-artifacts/mail.json','[]');
+const {buildApp}=await import('../backend/src/app.js');const {readMailConfig}=await import('../backend/src/email/config.js');
+const mailConfig=readMailConfig({...process.env,EMAIL_MODE:'test',SMTP_ENABLED:'true',AUTOMATION_ENABLED:'true',INDIVIDUAL_LINKS_ENABLED:'true',SMTP_HOST:'mock.invalid',SMTP_FROM_EMAIL:'radar@example.com',SMTP_TEST_RECIPIENTS:'test@example.com',PUBLIC_APP_URL:'http://localhost:5175',EMAIL_ENCRYPTION_KEY:randomBytes(32).toString('base64')});
+const app=buildApp(fixture.pool,{config:mailConfig,clock:()=>{const clock=JSON.parse(readFileSync('.test-artifacts/clock.json','utf8'));return clock.now?new Date(clock.now):new Date();},transport:{verify:async()=>{},send:async mail=>{const previous=JSON.parse(await readFile('.test-artifacts/mail.json','utf8'));previous.push(mail);await writeFile('.test-artifacts/mail.json',JSON.stringify(previous));return {accepted:[...mail.to,...mail.cc],messageId:mail.messageId};}}});
+const {createServer}=await import('vite');const web=await createServer({configFile:'frontend/vite.config.ts',root:'frontend',server:{port:5175,host:'127.0.0.1',strictPort:true,proxy:{'/api':{target:'http://127.0.0.1:3002',changeOrigin:false}}}});
+await app.listen({host:'127.0.0.1',port:3002});await web.listen();
+console.info('E2E isolado: http://localhost:5175');
+let closing=false;for(const signal of ['SIGINT','SIGTERM'] as const)process.on(signal,()=>{if(closing)return;closing=true;void(async()=>{await web.close();await app.close();await fixture.dispose();process.exit(0);})();});
