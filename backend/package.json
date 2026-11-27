@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "start": "node dist/server.js",
     "migrate": "tsx src/migrate.ts",
-    "test": "tsx --test test/health.test.ts test/http-client.test.ts",
+    "test": "tsx --test test/health.test.ts test/http-client.test.ts test/email-subject.test.ts",
     "seed:executivos": "tsx src/seed.ts executivos",
     "seed:admin": "tsx src/seed.ts admin",
     "seed:config": "tsx src/seed.ts config",
