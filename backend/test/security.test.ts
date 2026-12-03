@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { config } from 'dotenv';
 import { scenario,testPassword } from './support/scenario.js';
 import { ready } from '../src/readiness.js';
-config({quiet:true});process.env.LOG_LEVEL='silent';process.env.CORS_ORIGINS='http://localhost:5174';
+if(process.env.RADAR_SKIP_ENV_FILE!=='1') config({quiet:true});process.env.LOG_LEVEL='silent';process.env.CORS_ORIGINS='http://localhost:5174';
 const {buildApp}=await import('../src/app.js');
 test('segurança: headers, prontidão, CSRF, injeção, IDOR, sessões e rate limiting',{timeout:90000},async t=>{
   const fixture=await scenario(process.env.TEST_DATABASE_URL!);const ids=await fixture.reset();const app=buildApp(fixture.pool);let ip=1;

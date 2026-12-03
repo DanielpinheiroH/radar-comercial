@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { config } from 'dotenv';
-config({ path: fileURLToPath(new URL('../../.env', import.meta.url)), quiet: true });
+if(process.env.RADAR_SKIP_ENV_FILE!=='1') config({ path: fileURLToPath(new URL('../../.env', import.meta.url)), quiet: true });
 process.env.LOG_LEVEL = 'silent';
 process.env.CORS_ORIGINS = 'http://localhost:5174';
 const { buildApp } = await import('../src/app.js');

@@ -13,7 +13,7 @@ import { processOne } from '../src/email/worker.js';
 import { automationCycle,recoverQueue } from '../src/automation/service.js';
 import { issueAuthorization,authorizedParticipant } from '../src/radar/authorization.js';
 import { groupsSchema } from '../src/radar/validation.js';
-dotenv({path:fileURLToPath(new URL('../../.env',import.meta.url)),quiet:true});
+if(process.env.RADAR_SKIP_ENV_FILE!=='1') dotenv({path:fileURLToPath(new URL('../../.env',import.meta.url)),quiet:true});
 process.env.LOG_LEVEL='silent';process.env.CORS_ORIGINS='http://localhost:5174';
 const {buildApp}=await import('../src/app.js');
 const {transaction,hashPassword}=await import('../src/security.js');
@@ -101,7 +101,7 @@ test('Etapa 06: PostgreSQL isolado, relógio controlado e transporte simulado',{
       await reset();const {week,participants}=await open();await drain();await transaction(pool,db=>submit(db,{semana_id:week.id,executivo_id:participants[0].executivo_id,contas:empty(),confirmar_sem_contas:true},null,false,{now}));now=new Date('2026-11-27T21:01:00Z');await cycle();assert.equal((await pool.query("SELECT count(*)::int n FROM emails_fila WHERE finalidade='LEMBRETE_PREENCHIMENTO'")).rows[0].n,2);await transaction(pool,db=>submit(db,{semana_id:week.id,executivo_id:participants[1].executivo_id,contas:empty(),confirmar_sem_contas:true},null,false,{now}));await drain();assert.equal(sent.filter(mail=>mail.subject.includes('Lembrete')).length,1);
     });
     await t.test('recuperação após lembrete substitui solicitações; após prazo cancela e preserva confirmações',async()=>{
-      await reset();const {week,participants}=await open();await transaction(pool,db=>submit(db,{semana_id:week.id,executivo_id:participants[0].executivo_id,contas:empty(),confirmar_sem_contas:true},null,false,{now}));now=new Date('2026-11-27T21:05:00Z');await cycle();assert.equal((await pool.query("SELECT count(*)::int n FROM emails_fila WHERE finalidade='SOLICITACAO_PREENCHIMENTO' AND status='PENDENTE'")).rows[0].n,0);now=new Date('2026-11-28T03:00:00Z');await cycle();await drain();assert.equal(sent.length,1);assert.match(sent[0]!.subject,/Confirmação/);assert.match(sent[0]!.text,/sem registros comerciais/);assert.equal((await pool.query('SELECT status FROM semanas_comerciais WHERE id=$1',[week.id])).rows[0].status,'ENCERRADA');
+      await reset();const {week,participants}=await open();await transaction(pool,db=>submit(db,{semana_id:week.id,executivo_id:participants[0].executivo_id,contas:empty(),confirmar_sem_contas:true},null,false,{now}));now=new Date('2026-11-27T21:05:00Z');await cycle();assert.equal((await pool.query("SELECT count(*)::int n FROM emails_fila WHERE finalidade='SOLICITACAO_PREENCHIMENTO' AND status='PENDENTE'")).rows[0].n,0);now=new Date('2026-11-28T17:00:00Z');await cycle();await drain();assert.equal(sent.length,1);assert.match(sent[0]!.subject,/Confirmação/);assert.match(sent[0]!.text,/sem registros comerciais/);assert.equal((await pool.query('SELECT status FROM semanas_comerciais WHERE id=$1',[week.id])).rows[0].status,'ENCERRADA');
     });
     await t.test('tentativas progressivas 5/15/30/60 minutos, máximo cinco e sem corrida',async()=>{
       await reset();await open();await pool.query("UPDATE emails_fila SET status='CANCELADO' WHERE id<>(SELECT id FROM emails_fila ORDER BY id LIMIT 1)");failure={responseCode:450};

@@ -34,7 +34,9 @@ export function compareAccounts(current: AccountRow[], previous: AccountRow[], c
     if (old.categoria!==now.categoria) alteracoes.push('Categoria');
     if (old.observacao!==now.observacao) alteracoes.push('Observação');
     if (old.nome_conta!==now.nome_conta) alteracoes.push('Nome');
-    if (['valor_atual_mensal','valor_potencial_mensal','valor_campanha'].some(key => old[key as keyof AccountRow]!==now[key as keyof AccountRow])) alteracoes.push('Valores');
+    if(old.modelo_financeiro!==now.modelo_financeiro)alteracoes.push('Mudança metodológica: valores não comparáveis');
+    else if (['valor_atual_mensal','valor_potencial_mensal','valor_campanha','valor_atual','possivel_aumento'].some(key => old[key as keyof AccountRow]!==now[key as keyof AccountRow])) alteracoes.push('Valores');
+    if(JSON.stringify(old.anunciantes??[])!==JSON.stringify(now.anunciantes??[]))alteracoes.push('Anunciantes');
     items.push({tipo:'RECORRENTE',atual:now,anterior:old,alteracoes});
   }
   for (const old of previous) if (comparable.has(old.executivo_id) && !used.has(old.id)) items.push({tipo:'AUSENTE_NESTA_RESPOSTA',atual:null,anterior:old,alteracoes:[]});

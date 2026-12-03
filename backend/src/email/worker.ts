@@ -33,7 +33,7 @@ export async function processOne(pool:Pool,config:MailConfig,transport:MailTrans
       if(!await canSend(db,config,q.finalidade==='TESTE_SMTP'))return defer();
       let rendered={subject:'TESTE | Radar Comercial',html:'<p>Teste fictício de configuração SMTP. Nenhum dado comercial.</p>',text:'Teste fictício de configuração SMTP. Nenhum dado comercial.'};
       if(q.finalidade!=='TESTE_SMTP'){
-        const p=(await db.query(`SELECT p.*,e.ativo,s.status,s.suspensa,s.abertura_em,s.disparo_em,s.lembrete_em,s.lembrete_habilitado,s.encerramento_em,s.timezone,s.semana_iso,s.ano_iso,to_char(s.data_inicio,'YYYY-MM-DD') AS inicio,to_char(s.data_fim,'YYYY-MM-DD') AS fim,r.id AS resposta,r.enviado_em FROM participantes_semana p JOIN semanas_comerciais s ON s.id=p.semana_id JOIN executivos e ON e.id=p.executivo_id LEFT JOIN respostas_semanais r ON r.participante_id=p.id WHERE p.id=$1 AND p.semana_id=$2`,[q.participante_id,q.semana_id])).rows[0];
+        const p=(await db.query(`SELECT p.*,e.ativo,s.status,s.suspensa,s.abertura_em,s.disparo_em,s.lembrete_em,s.lembrete_habilitado,s.encerramento_em,s.timezone,s.semana_iso,s.ano_iso,s.versao_formulario,to_char(s.data_inicio,'YYYY-MM-DD') AS inicio,to_char(s.data_fim,'YYYY-MM-DD') AS fim,r.id AS resposta,r.enviado_em FROM participantes_semana p JOIN semanas_comerciais s ON s.id=p.semana_id JOIN executivos e ON e.id=p.executivo_id LEFT JOIN respostas_semanais r ON r.participante_id=p.id WHERE p.id=$1 AND p.semana_id=$2`,[q.participante_id,q.semana_id])).rows[0];
         if(!p||!p.ativo||p.envio_bloqueado)return cancel();
         const confirmation=q.finalidade==='CONFIRMACAO_RESPOSTA';
         const settings=(await db.query('SELECT * FROM automacao_config WHERE id=1')).rows[0];
@@ -56,8 +56,8 @@ export async function processOne(pool:Pool,config:MailConfig,transport:MailTrans
             link+=`#token=${token}`;
           }
         }else if(!p.resposta||p.resposta!==q.resposta_id)return cancel();
-        const accounts:MailAccount[]=confirmation?(await db.query('SELECT categoria,nome_conta,observacao,valor_atual_mensal,valor_potencial_mensal,valor_campanha FROM contas_radar WHERE id=ANY($1::uuid[]) AND resposta_id=$2 ORDER BY array_position($1::uuid[],id)',[q.contas_ids,q.resposta_id])).rows:[];
-        rendered=renderMail(q.finalidade,{nome:p.nome_snapshot,semana:p.semana_iso,ano:p.ano_iso,inicio:p.inicio,fim:p.fim,encerramento:p.encerramento_em,timezone:p.timezone,link,individual,enviado:p.enviado_em,contas:accounts});
+        const accounts:MailAccount[]=confirmation?(await db.query(`SELECT categoria,nome_conta,observacao,valor_atual_mensal,valor_potencial_mensal,valor_campanha,modelo_financeiro,valor_atual,possivel_aumento,(SELECT coalesce(jsonb_agg(a.nome ORDER BY a.ordem),'[]'::jsonb) FROM projetos_anunciantes a WHERE a.conta_id=contas_radar.id) AS anunciantes FROM contas_radar WHERE id=ANY($1::uuid[]) AND resposta_id=$2 ORDER BY array_position($1::uuid[],id)`,[q.contas_ids,q.resposta_id])).rows:[];
+        rendered=renderMail(q.finalidade,{versao:p.versao_formulario,nome:p.nome_snapshot,semana:p.semana_iso,ano:p.ano_iso,inicio:p.inicio,fim:p.fim,encerramento:p.encerramento_em,timezone:p.timezone,link,individual,enviado:p.enviado_em,contas:accounts});
       }
       // TEST replaces the complete envelope, including all original CC recipients.
       const test=config.mode==='test'||q.finalidade==='TESTE_SMTP';

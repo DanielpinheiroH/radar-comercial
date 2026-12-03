@@ -7,6 +7,7 @@ import { syncWeeks } from '../radar/service.js';
 import { parseFilters, type Filters } from './filters.js';
 import { comparison, dashboard, history, monitor, options, selectedWeek, timeline } from './service.js';
 import { presentation } from '../presentation/service.js';
+import { exportHistory } from './export.js';
 
 export async function registerAnalytics(app:FastifyInstance,pool:Pool,authenticate:(request:FastifyRequest)=>Promise<void>) {
   const run=async <T>(request:FastifyRequest,fn:(db:PoolClient,filters:Filters)=>Promise<T>,query:unknown=request.query)=>{
@@ -35,6 +36,10 @@ export async function registerAnalytics(app:FastifyInstance,pool:Pool,authentica
   }));
   app.get('/historico/filtros',config,request=>run(request,(db,f)=>options(db,{...f,executivo_id:request.usuario!.perfil==='EXECUTIVO'?f.executivo_id:undefined})));
   app.get('/historico',config,request=>run(request,history));
+  app.get('/historico/exportar',config,async(request,reply)=>{
+    const file=await run(request,exportHistory);
+    return reply.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('Content-Disposition','attachment; filename="radar-comercial.xlsx"').send(file);
+  });
   app.get('/historico/semanas/:id',config,request=>run(request,(db,f)=>dashboard(db,{...f,semana_id:z.object({id:z.string().uuid()}).parse(request.params).id})));
   app.get('/historico/contas/:id',config,request=>run(request,(db,f)=>timeline(db,z.object({id:z.string().uuid()}).parse(request.params).id,f)));
 }

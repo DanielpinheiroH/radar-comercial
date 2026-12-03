@@ -27,6 +27,8 @@ scripts/lan-firewall.ps1
 .aws
 .npmrc
 .pypirc
+scripts/homolog-server.ts
+scripts/isolated-env.mjs
 **/*.sql
 !database/migrations/*.sql
 **/*.bak

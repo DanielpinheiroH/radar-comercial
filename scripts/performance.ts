@@ -3,7 +3,7 @@ import { mkdir,writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { randomBytes,createHash } from 'node:crypto';
-config({quiet:true});process.env.LOG_LEVEL='silent';process.env.CORS_ORIGINS='http://localhost:5174';
+if(process.env.RADAR_SKIP_ENV_FILE!=='1')config({quiet:true});process.env.LOG_LEVEL='silent';process.env.CORS_ORIGINS='http://localhost:5174';
 const {scenario}=await import('../backend/test/support/scenario.js');const {buildApp}=await import('../backend/src/app.js');
 const fixture=await scenario(process.env.TEST_DATABASE_URL!);const ids=await fixture.reset();const app=buildApp(fixture.pool);const token=randomBytes(32).toString('base64url');
 await fixture.pool.query("INSERT INTO sessoes(usuario_id,token_hash,expires_at) SELECT id,$1,now()+interval '1 hour' FROM usuarios WHERE perfil='ADMIN'",[createHash('sha256').update(token).digest('hex')]);

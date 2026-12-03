@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { HttpError } from '../validation.js';
 import { initializeWeekAutomation,shiftWeekAutomation } from '../automation/service.js';
 import { reconcileEmailState } from '../email/queue.js';
+import { draftSchema,draftParticipant,readDraft,saveDraft } from './drafts.js';
 import { transaction } from '../security.js';
 import { defaultSchedule, localInstant } from './time.js';
 import { confirmSchema, groupsSchema, localDateTime, newWeekSchema, submissionSchema } from './validation.js';
@@ -15,6 +16,12 @@ const params = (request: FastifyRequest) => z.object({ id: uuid, participanteId:
 const rate = { rateLimit: { max: 120, timeWindow: '1 minute' } };
 export async function registerRadar(app: FastifyInstance, pool: Pool, guards: { admin: Guard; authenticate: Guard }) {
   const run = <T>(fn: (db: PoolClient) => Promise<T>, request?: FastifyRequest, admin = true) => transaction(pool, async db => { await syncWeeks(db); const result=await fn(db); await reconcileEmailState(db,new Date()); return result; }, request, admin);
+  for(const method of ['GET','POST'] as const)app.route({method,url:'/radar/rascunho/:id',preHandler:guards.authenticate,bodyLimit:1024*1024,handler:request=>run(async db=>{
+    const user=request.usuario!;
+    if(user.perfil!=='EXECUTIVO'||!user.executivo_id)throw new HttpError(403,'Rascunhos pertencem ao executivo autenticado.');
+    const participant=await draftParticipant(db,params(request).id,user.executivo_id,new Date());
+    return method==='GET'?readDraft(db,participant):saveDraft(db,participant,draftSchema.parse(request.body));
+  },request,false)});
   app.get('/public/radar/semana-atual', { config: rate }, () => run(async db => ({ semana: publicWeek(await currentWeek(db)) })));
   app.get('/public/radar/participantes', { config: rate }, () => run(async db => {
     const week = await currentWeek(db);

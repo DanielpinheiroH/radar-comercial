@@ -45,6 +45,8 @@ export async function dashboard(db:PoolClient,f:Filters,comparisonSize=25,featur
   const week=await selectedWeek(db,f);
   if(!week) return {semana:null};
   const fill=await adherence(db,week.id,f); const aggregate=await totals(db,week.id,f);
+  const advertiserCount=(await db.query(`SELECT count(DISTINCT a.nome_normalizado)::int AS total FROM projetos_anunciantes a JOIN contas_radar c ON c.id=a.conta_id JOIN respostas_semanais r ON r.id=c.resposta_id WHERE r.semana_id=$1 AND c.removida_em IS NULL AND ($2::uuid IS NULL OR r.executivo_id=$2) AND ($3::text IS NULL OR c.categoria=$3)`,[week.id,f.executivo_id??null,f.categoria??null])).rows[0].total;
+  Object.assign(aggregate,{anunciantes_distintos:advertiserCount});
   const previous=(await db.query(`SELECT ${weekColumns} FROM semanas_comerciais s WHERE s.data_inicio=$1::date-7 AND ($2 OR s.status<>'CANCELADA')`,[week.data_inicio,f.canceladas==='1'])).rows[0];
   const previousFill=previous?await adherence(db,previous.id,f):null;
   const previousTotals=previous?await totals(db,previous.id,f):null;
@@ -52,11 +54,12 @@ export async function dashboard(db:PoolClient,f:Filters,comparisonSize=25,featur
   const evolution=features.evolution===false?[]:(await db.query(`WITH calendar AS (SELECT generate_series($1::date,$2::date,'1 week')::date AS monday),
     responses AS (SELECT r.semana_id,count(*)::int AS respondidos FROM respostas_semanais r WHERE ($3::uuid IS NULL OR r.executivo_id=$3) GROUP BY r.semana_id),
     accounts AS (SELECT r.semana_id,${aggregateColumns} ${accountJoins} WHERE c.removida_em IS NULL AND ($3::uuid IS NULL OR r.executivo_id=$3) AND ($4::text IS NULL OR c.categoria=$4) AND s.data_inicio BETWEEN $1::date AND $2::date GROUP BY r.semana_id)
-    SELECT to_char(calendar.monday,'YYYY-MM-DD') AS data_inicio,to_char(calendar.monday,'IYYY-"S"IW') AS rotulo,s.id AS id_coleta,s.status,
+    SELECT to_char(calendar.monday,'YYYY-MM-DD') AS data_inicio,to_char(calendar.monday,'IYYY-"S"IW') AS rotulo,s.id AS id_coleta,s.status,s.versao_formulario,
       coalesce(responses.respondidos,0)::int AS respondidos,accounts.* FROM calendar
       LEFT JOIN semanas_comerciais s ON s.data_inicio=calendar.monday AND ($5 OR s.status<>'CANCELADA')
       LEFT JOIN responses ON responses.semana_id=s.id LEFT JOIN accounts ON accounts.semana_id=s.id ORDER BY calendar.monday`,[period.inicio,period.fim,f.executivo_id??null,f.categoria??null,f.canceladas==='1'])).rows.map(row=>{
         row.semana_id=row.id_coleta;
+        row.projetos=row.versao_formulario===2&&row.respondidos?(row.projetos??0):null;
         for(const key of ['total','oportunidades','travadas','potenciais','novas']) row[key]=row.respondidos?row[key]??0:null;
         return row;
       });
@@ -66,8 +69,8 @@ export async function dashboard(db:PoolClient,f:Filters,comparisonSize=25,featur
   const messages:string[]=[];
   if(week.status==='ABERTA') messages.push('Coleta aberta: os resultados são parciais.');
   if(fill.taxa!==null && fill.taxa<80) messages.push(`Preenchimento em ${fill.taxa}%: ${fill.pendentes} participante(s) ainda sem resposta.`);
-  if(aggregate.potenciais>aggregate.n_incremento) messages.push(`${aggregate.potenciais-aggregate.n_incremento} registro(s) de potencial sem o par completo de valores mensais.`);
-  if(!aggregate.registros_financeiros) messages.push('Não há informações financeiras disponíveis nos filtros selecionados.');
+  if(aggregate.potenciais-(aggregate.potenciais_v2??0)>aggregate.n_incremento) messages.push(`${aggregate.potenciais-(aggregate.potenciais_v2??0)-aggregate.n_incremento} registro(s) de potencial sem o par completo de valores mensais.`);
+  if(!aggregate.registros_financeiros&&!aggregate.n_atual_v2&&!aggregate.n_aumento_v2) messages.push('Não há informações financeiras disponíveis nos filtros selecionados.');
   if(duplicates) messages.push(`${duplicates} nome(s) normalizado(s) aparece(m) em mais de um executivo. Os valores não foram deduplicados.`);
   if(!previousFill?.respondidos) messages.push('Sem base de respostas na semana ISO imediatamente anterior.');
   if(previousFill?.respondidos && aggregate.travadas>(previousTotals?.travadas??0)) messages.push('A quantidade de registros de contas travadas aumentou em relação à semana ISO anterior.');
@@ -105,7 +108,7 @@ function historyWhere(f:Filters) {
   if(f.categoria) add('c.categoria=?',f.categoria);
   if(f.situacao_coleta) add('s.status=?',f.situacao_coleta);
   if(f.inicio) { add('s.data_inicio>=?::date',Temporal.PlainDate.from(f.inicio).subtract({days:Temporal.PlainDate.from(f.inicio).dayOfWeek-1}).toString()); add('s.data_inicio<=?::date',f.fim); }
-  if(f.busca) add('position(radar_nome_normalizado(?) IN radar_nome_normalizado(c.nome_conta))>0',f.busca);
+  if(f.busca){args.push(f.busca);conditions.push(`(position(radar_nome_normalizado($${args.length}) IN radar_nome_normalizado(c.nome_conta))>0 OR EXISTS(SELECT 1 FROM projetos_anunciantes a WHERE a.conta_id=c.id AND position(radar_nome_normalizado($${args.length}) IN a.nome_normalizado)>0))`);}
   if(f.valor) conditions.push(`${accountOrder[f.valor]} IS NOT NULL`);
   return {args,where:conditions.join(' AND ')};
 }
@@ -113,7 +116,9 @@ export async function history(db:PoolClient,f:Filters) {
   const {args,where}=historyWhere(f);
   const total=(await db.query(`SELECT count(*)::int AS total ${accountJoins} WHERE ${where}`,args)).rows[0].total;
   const items=(await db.query(`SELECT ${accountSelect} ${accountJoins} WHERE ${where} ORDER BY ${accountOrder[f.ordem]} ${f.direcao} NULLS LAST,c.id LIMIT $${args.length+1} OFFSET $${args.length+2}`,[...args,f.tamanho,(f.pagina-1)*f.tamanho])).rows;
-  return {total,pagina:f.pagina,tamanho:f.tamanho,itens:items};
+  const summary=(await db.query(`SELECT count(DISTINCT radar_nome_normalizado(c.nome_conta))::int AS nomes_distintos,count(DISTINCT r.executivo_id)::int AS executivos,count(DISTINCT s.id) FILTER(WHERE s.status='ENCERRADA')::int AS semanas_encerradas ${accountJoins} WHERE ${where}`,args)).rows[0];
+  const counts=(await db.query(`SELECT c.categoria,count(*)::int AS quantidade ${accountJoins} WHERE ${where} GROUP BY c.categoria`,args)).rows;
+  return {total,pagina:f.pagina,tamanho:f.tamanho,itens:items,indicadores:summary,categorias:counts};
 }
 export async function timeline(db:PoolClient,id:string,f:Filters) {
   const target=(await db.query<AccountRow>(`SELECT ${accountSelect} ${accountJoins} WHERE c.id=$1 AND c.removida_em IS NULL AND ($2::uuid IS NULL OR r.executivo_id=$2) AND ($3 OR s.status<>'CANCELADA')`,[id,f.executivo_id??null,f.canceladas==='1'])).rows[0];

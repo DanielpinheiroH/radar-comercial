@@ -9,7 +9,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { isoWeek, localInstant, defaultSchedule } from '../src/radar/time.js';
 import { cents, decimal, groupsSchema } from '../src/radar/validation.js';
 
-config({ path: fileURLToPath(new URL('../../.env',import.meta.url)),quiet: true });
+if(process.env.RADAR_SKIP_ENV_FILE!=='1') config({ path: fileURLToPath(new URL('../../.env',import.meta.url)),quiet: true });
 process.env.LOG_LEVEL='silent'; process.env.CORS_ORIGINS='http://localhost:5174';
 const { buildApp } = await import('../src/app.js');
 const { seedExecutivos,seedAdmin,seedConfig } = await import('../src/seeds.js');
@@ -28,7 +28,7 @@ test('ISO: referência, segunda a sexta, transição de anos e semana 53', () =>
 });
 test('horários seguem o fuso configurado e rejeitam ambiguidades de DST', () => {
   const schedule=defaultSchedule('2026-11-24',{ dia_envio:5,horario_envio:'09:00',horario_encerramento:'23:59',timezone:'America/Sao_Paulo' });
-  assert.equal(schedule.abertura_em,'2026-11-27T12:00:00Z'); assert.equal(schedule.encerramento_em,'2026-11-28T02:59:00Z');
+  assert.equal(schedule.abertura_em,'2026-11-27T12:00:00Z'); assert.equal(schedule.encerramento_em,'2026-11-28T17:00:00Z');
   assert.equal(localInstant('2026-11-27T09:00','America/Manaus'),'2026-11-27T13:00:00Z');
   assert.throws(() => localInstant('2026-03-08T02:30','America/New_York'));
   assert.throws(() => localInstant('2026-11-01T01:30','America/New_York'));

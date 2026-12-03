@@ -1,9 +1,14 @@
 import { Link, useParams } from 'react-router-dom';
+import {useState} from 'react';
 import { Feedback, useResource } from '../ui';
 import { Filters, Pager, RecordList, Records, Skeleton, useFilters } from './components';
 import type { Page, RecordRow } from './model';
-import { dateBR } from '../radar/model';
-export function History() {return <div className="analytics"><div className="page-title"><p className="overline">MEMÓRIA COMERCIAL</p><h1>Histórico comercial</h1><p>Consulte a evolução das contas e respostas registradas no Radar Comercial.</p></div><Filters history/><RecordList/></div>;}
+import { dateBR,categories,labels } from '../radar/model';
+export function History() {
+  const {params,update}=useFilters();const [error,setError]=useState('');const [busy,setBusy]=useState(false);
+  const summary=useResource<{total:number;indicadores:{nomes_distintos:number;executivos:number;semanas_encerradas:number};categorias:{categoria:string;quantidade:number}[]}>(`/historico?${params}`);
+  return <div className="analytics"><div className="page-title page-title-actions"><div><p className="overline">MEMÓRIA COMERCIAL</p><h1>Histórico comercial</h1><p>Encontre contas, projetos e movimentos comerciais em um só lugar.</p></div><button disabled={busy} onClick={async()=>{setBusy(true);setError('');try{const response=await fetch(`/api/historico/exportar?${params}`,{credentials:'include'});if(!response.ok)throw new Error(response.status===413?'Refine os filtros para exportar até 10.000 registros.':'Não foi possível exportar os registros.');const url=URL.createObjectURL(await response.blob());const anchor=document.createElement('a');anchor.href=url;anchor.download='radar-comercial.xlsx';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){setError(e instanceof Error?e.message:'Falha na exportação.');}finally{setBusy(false);}}}>{busy?'Preparando Excel…':'Exportar Excel'}</button></div><Feedback error={error||summary.error}/>{summary.data&&!summary.loading&&<div className="counters">{[['Registros comerciais',summary.data.total],['Nomes distintos estimados',summary.data.indicadores.nomes_distintos],['Executivos participantes',summary.data.indicadores.executivos],['Semanas encerradas',summary.data.indicadores.semanas_encerradas]].map(([label,count])=><div className="counter" key={label}><span>{label}</span><strong>{count}</strong></div>)}</div>}<p className="help">Indicadores calculados sobre os registros que atendem a todos os filtros. Nomes distintos não identificam pessoas jurídicas.</p><details><summary>Filtros e período</summary><Filters history/></details><nav className="category-tabs" aria-label="Categorias"><button aria-pressed={!params.has('categoria')} onClick={()=>update({categoria:''})}>Todas</button>{categories.map(category=><button key={category} aria-pressed={params.get('categoria')===category} onClick={()=>update({categoria:category})}>{labels[category]} ({summary.data?.categorias.find(item=>item.categoria===category)?.quantidade??0})</button>)}</nav><RecordList/></div>;
+}
 export function AccountHistory() {
   const {id}=useParams();const {params,update}=useFilters();
   const resource=useResource<Page<RecordRow>&{conta:RecordRow;ultima_ocorrencia?:string}>(`/historico/contas/${id}?${params}`);

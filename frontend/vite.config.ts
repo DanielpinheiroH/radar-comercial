@@ -4,7 +4,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 const envDir = fileURLToPath(new URL('..', import.meta.url));
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, envDir, '');
+  const isolated=process.env.RADAR_SKIP_ENV_FILE==='1';
+  const env = isolated ? process.env : loadEnv(mode, envDir, '');
   const port = Number(env.PORT || 3001);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT inválida para o backend.');
   const configuredHost = env.HOST || '127.0.0.1';
@@ -26,7 +27,7 @@ export default defineConfig(({ mode }) => {
       });
     },
   }],
-  envDir,
+  envDir:isolated?false:envDir,
   server: {
     host: devHost, port: 5174, strictPort: true,
     cors: {

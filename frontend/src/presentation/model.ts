@@ -1,7 +1,7 @@
 import type { Aggregate, Comparison, DashboardData, Evolution, Fill, RecordRow } from '../analytics/model';
 import type { Week } from '../radar/model';
 export const sectionDefinitions=[
-  ['capa','Capa'],['panorama','Panorama comercial'],['oportunidades','Oportunidades'],['travadas','Contas travadas'],['potencial','Potencial para aumentar o investimento'],['novas','Contas que entraram no radar'],['financeiro','Panorama financeiro'],['evolucao','Evolução comercial'],['comparativo','Comparativo semanal'],['resumo','Resumo executivo'],['preenchimento','Controle de preenchimento'],['encerramento','Encerramento'],
+  ['capa','Capa'],['panorama','Panorama comercial'],['oportunidades','Oportunidades'],['projetos','Projetos especiais'],['travadas','Contas travadas'],['potencial','Potencial para aumentar o investimento'],['novas','Contas que entraram no radar'],['financeiro','Panorama financeiro'],['evolucao','Evolução comercial'],['comparativo','Comparativo semanal'],['resumo','Resumo executivo'],['preenchimento','Controle de preenchimento'],['encerramento','Encerramento'],
 ] as const;
 export type Section=typeof sectionDefinitions[number][0];
 export const allSections=sectionDefinitions.map(([id])=>id);

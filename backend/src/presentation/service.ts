@@ -6,8 +6,8 @@ import { parseFilters } from '../analytics/filters.js';
 import { dashboard } from '../analytics/service.js';
 import { accountJoins, accountSelect } from '../analytics/sql.js';
 
-export const sections=['capa','panorama','oportunidades','travadas','potencial','novas','financeiro','evolucao','comparativo','resumo','preenchimento','encerramento'] as const;
-const categorySections={oportunidades:'OPORTUNIDADES',travadas:'CONTAS_TRAVADAS',potencial:'POTENCIAL_INVESTIMENTO',novas:'NOVAS_CONTAS_RADAR'};
+export const sections=['capa','panorama','oportunidades','projetos','travadas','potencial','novas','financeiro','evolucao','comparativo','resumo','preenchimento','encerramento'] as const;
+const categorySections={oportunidades:'OPORTUNIDADES',projetos:'PROJETOS_ESPECIAIS',travadas:'CONTAS_TRAVADAS',potencial:'POTENCIAL_INVESTIMENTO',novas:'NOVAS_CONTAS_RADAR'};
 export const presentationSchema=z.object({
   ano:z.coerce.number().int().min(1).max(9999).optional(),semana_id:z.string().uuid().optional(),executivo_id:z.string().uuid().optional(),
   janela:z.enum(['4','8','12']).default('8'),canceladas:z.enum(['0','1']).default('0'),

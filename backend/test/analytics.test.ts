@@ -9,7 +9,7 @@ import { isoWeek } from '../src/radar/time.js';
 import { variation } from '../../frontend/src/analytics/model.js';
 import { compareAccounts } from '../src/analytics/comparison.js';
 import type { AccountRow } from '../src/analytics/sql.js';
-config({path:fileURLToPath(new URL('../../.env',import.meta.url)),quiet:true});
+if(process.env.RADAR_SKIP_ENV_FILE!=='1') config({path:fileURLToPath(new URL('../../.env',import.meta.url)),quiet:true});
 process.env.LOG_LEVEL='silent';process.env.CORS_ORIGINS='http://localhost:5174';
 const {buildApp}=await import('../src/app.js');
 const {hashPassword,hashToken,newToken}=await import('../src/security.js');

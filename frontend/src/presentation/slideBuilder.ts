@@ -19,13 +19,13 @@ export function accountFragments(account:NonNullable<Snapshot['contas']>[number]
   const executiveLines=consolidated?wrapText(account.executivo_nome,TEXT_WIDTH,22,measure):[];
   const financial=account.categoria==='POTENCIAL_INVESTIMENTO';
   const base=28+nameLines.length*34+executiveLines.length*28+(financial?112:0)+24;
-  const lines=wrapText(account.observacao??'',TEXT_WIDTH,24,measure);
+  const lines=wrapText((account.anunciantes?.length?'Anunciantes: '+account.anunciantes.join(', ')+'\n':'')+(account.observacao??''),TEXT_WIDTH,24,measure);
   const needsContinuation=base+Math.max(lines.length,1)*32>CONTENT_HEIGHT;
   const maxLines=Math.max(1,Math.floor((CONTENT_HEIGHT-base-(needsContinuation?24:0))/32));
   const chunks:string[][]=[];for(let i=0;i<lines.length;i+=maxLines)chunks.push(lines.slice(i,i+maxLines));if(!chunks.length)chunks.push([]);
   return chunks.map((noteLines,index)=>({account,nameLines,executiveLines,noteLines,text:noteLines.join(''),part:index+1,parts:chunks.length,height:base+Math.max(noteLines.length,1)*32+(chunks.length>1?24:0)}));
 }
-const categorySections:Partial<Record<Section,string>>={oportunidades:'OPORTUNIDADES',travadas:'CONTAS_TRAVADAS',potencial:'POTENCIAL_INVESTIMENTO',novas:'NOVAS_CONTAS_RADAR'};
+const categorySections:Partial<Record<Section,string>>={oportunidades:'OPORTUNIDADES',projetos:'PROJETOS_ESPECIAIS',travadas:'CONTAS_TRAVADAS',potencial:'POTENCIAL_INVESTIMENTO',novas:'NOVAS_CONTAS_RADAR'};
 export function buildSlides(snapshot:Snapshot,measure:Measure=fallbackMeasure):Slide[] {
   if(!snapshot.semana)return [];
   const slides:Slide[]=[];
@@ -48,8 +48,8 @@ export function buildSlides(snapshot:Snapshot,measure:Measure=fallbackMeasure):S
     } else if(section==='resumo') {
       const t=snapshot.totais;const f=snapshot.preenchimento;
       const facts=[`${f.respondidos} de ${f.previstos} participantes previstos responderam.`,...(t?[`${t.oportunidades} oportunidades · ${t.travadas} contas travadas · ${t.potenciais} potenciais de investimento · ${t.novas} novas contas no radar.`,
-        `Mensal potencial: ${t.potencial===null?'sem valores informados':currency(t.potencial)}.`,
-        `Incremento mensal estimado: ${t.incremento===null?'sem pares completos':currency(t.incremento)}. Campanhas pontuais: ${t.campanha===null?'sem valores informados':currency(t.campanha)}.`]:[]),...(snapshot.resumo??[])];
+        ...(snapshot.semana.versao_formulario===2?[`${t.projetos} projetos especiais. Total potencial informado: ${currency(t.total_v2)}.`, `Possível aumento: ${currency(t.aumento_v2)}. Estimativas declaradas, não receita contratada.`]:[`Mensal potencial: ${t.potencial===null?'sem valores informados':currency(t.potencial)}.`,
+        `Incremento mensal estimado: ${t.incremento===null?'sem pares completos':currency(t.incremento)}. Campanhas pontuais: ${t.campanha===null?'sem valores informados':currency(t.campanha)}.`])]:[]),...(snapshot.resumo??[])];
       let bullets:string[]=[];let lines=0;
       for(const fact of facts){const length=wrapText(fact,1320,30,measure).length;if(bullets.length&&(lines+length>10||bullets.length>=4)){pages.push({bullets});bullets=[];lines=0;}bullets.push(fact);lines+=length;}
       if(bullets.length)pages.push({bullets});

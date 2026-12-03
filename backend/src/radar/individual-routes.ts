@@ -6,6 +6,7 @@ import { type AutomationRuntime } from '../automation/runtime.js';
 import { formCookie,authorizedParticipant,invalidAuthorization } from './authorization.js';
 import { publicWeek,reusePrevious,submit,weekById,syncWeeks } from './service.js';
 import { groupsSchema } from './validation.js';
+import { draftSchema,readDraft,saveDraft } from './drafts.js';
 export async function registerIndividual(app:FastifyInstance,pool:Pool,runtime:AutomationRuntime){
   const cookie={httpOnly:true,secure:runtime.config.environment==='production',sameSite:'lax' as const,path:'/api/public/radar'};
   const rate={rateLimit:{max:30,timeWindow:'1 minute'}};
@@ -19,6 +20,10 @@ export async function registerIndividual(app:FastifyInstance,pool:Pool,runtime:A
     const auth=await run(db=>authorizedParticipant(db,token,runtime.clock()));
     reply.setCookie(formCookie,token,{...cookie,expires:new Date(auth.expira_em)});return {autorizado:true};
   });
+  for(const method of ['GET','POST'] as const)app.route({method,url:'/public/radar/rascunho',config:rate,bodyLimit:1024*1024,handler:request=>run(async db=>{
+    const auth=await authorizedParticipant(db,request.cookies[formCookie],runtime.clock());
+    return method==='GET'?readDraft(db,auth.participante_id):saveDraft(db,auth.participante_id,draftSchema.parse(request.body));
+  })});
   app.get('/public/radar/autorizacao',{config:rate},request=>run(async db=>{
     const auth=await authorizedParticipant(db,request.cookies[formCookie],runtime.clock());
     return {nome:auth.nome_snapshot,semana:publicWeek(await weekById(db,auth.semana_id)),...await reusePrevious(db,auth.semana_id,auth.executivo_id)};

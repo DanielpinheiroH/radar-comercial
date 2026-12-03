@@ -42,6 +42,8 @@ scripts/lan-firewall.ps1
 .aws/
 .npmrc
 .pypirc
+scripts/homolog-server.ts
+scripts/isolated-env.mjs
 *.bak
 *.tar
 *.tar.gz

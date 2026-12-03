@@ -12,8 +12,8 @@ export const filterSchema = z.object({
   busca: z.string().trim().max(200).default(''), busca_executivo: z.string().trim().max(160).default(''),
   situacao: z.enum(['Respondido','Pendente','Dispensado']).optional(),
   pagina: z.coerce.number().int().min(1).max(100000).default(1),
-  tamanho: z.coerce.number().refine(value => [25,50,100].includes(value)).default(25),
-  ordem: z.enum(['semana','conta','executivo','categoria','atual','potencial','incremento','campanha','total','situacao']).default('semana'),
+  tamanho: z.coerce.number().refine(value => [10,25,50,100].includes(value)).default(25),
+  ordem: z.enum(['atual_v2','aumento_v2','total_v2','semana','conta','executivo','categoria','atual','potencial','incremento','campanha','total','situacao']).default('semana'),
   direcao: z.enum(['asc','desc']).default('desc'),
   valor: z.enum(['potencial','incremento','campanha']).optional(),
 }).strict();
