@@ -7,6 +7,9 @@ import { scenario,testPassword } from '../backend/test/support/scenario.js';
 import { issueAuthorization } from '../backend/src/radar/authorization.js';
 import { transaction } from '../backend/src/security.js';
 import { renderMail } from '../backend/src/email/templates.js';
+import { processOne } from '../backend/src/email/worker.js';
+import { readMailConfig } from '../backend/src/email/config.js';
+import type { OutgoingMail } from '../backend/src/email/transport.js';
 if(process.env.RADAR_SKIP_ENV_FILE!=='1')config({quiet:true});
 let fixture:Awaited<ReturnType<typeof scenario>>;
 let ids:Awaited<ReturnType<typeof fixture.reset>>;
@@ -19,6 +22,39 @@ async function session(context:BrowserContext,email='admin@example.com'){
   const token=randomBytes(32).toString('base64url');await fixture.pool.query("INSERT INTO sessoes(usuario_id,token_hash,expires_at) SELECT id,$2,now()+interval '1 hour' FROM usuarios WHERE email=$1",[email,createHash('sha256').update(token).digest('hex')]);await context.addCookies([{name:'radar_session',value:token,domain:'localhost',path:'/api',httpOnly:true,sameSite:'Lax',secure:false}]);
 }
 async function settled(page:Page){await expect(page.locator('h1').first()).toBeVisible();await expect(page.getByText('Carregando…',{exact:true})).toHaveCount(0);await page.waitForLoadState('networkidle');}
+test('projetos: anunciante digitado ao avançar, múltiplos projetos, revisão, banco e confirmação simulada',async({page})=>{
+  await page.goto('/formulario');await page.getByLabel('Selecione seu nome').selectOption(ids.executives[0]!);
+  const next=()=>page.getByRole('button',{name:'Próxima pergunta',exact:true}).click();
+  await next();await page.getByRole('button',{name:'Adicionar conta',exact:true}).click();
+  await page.getByLabel('Anunciantes do projeto').fill('Marca Á');await next();
+  await expect(page.getByLabel('Nome do projeto especial')).toBeFocused();
+  expect(await page.getByLabel('Nome do projeto especial').evaluate((el:HTMLInputElement)=>el.validationMessage)).toBe('Informe o nome do projeto especial.');
+  await page.getByLabel('Nome do projeto especial').fill('Projeto A');
+  await page.getByLabel('Anunciantes do projeto').fill('Marca B');await next(); // Exact reported scenario: no Enter/Add.
+  await expect(page.locator('.radar-wizard>header h2')).toHaveText('Contas travadas');
+  await page.getByRole('button',{name:'Voltar',exact:true}).click();
+  await page.getByLabel('Anunciantes do projeto').fill(' MARCA A ');await next();
+  await page.getByRole('button',{name:'Voltar',exact:true}).click();await expect(page.locator('.advertiser-chips li')).toHaveCount(2);
+  await page.getByLabel('Anunciantes do projeto').fill('Marca C');await page.getByRole('button',{name:'Adicionar anunciante',exact:true}).click();
+  await page.getByLabel('Anunciantes do projeto').fill('Marca D');await page.getByLabel('Anunciantes do projeto').press('Enter');
+  await page.getByRole('button',{name:'Adicionar conta',exact:true}).click();
+  await page.getByLabel('Nome do projeto especial').nth(1).fill('Projeto B');await next();
+  await expect(page.getByRole('alert')).toContainText('Informe pelo menos um anunciante para o projeto “Projeto B”.');
+  await page.getByLabel('Anunciantes do projeto').nth(1).fill('Marca E');await page.getByRole('button',{name:'Voltar',exact:true}).click();await next();
+  await expect(page.getByLabel('Nome do projeto especial').nth(1)).toHaveValue('Projeto B');await expect(page.locator('.advertiser-chips li')).toHaveCount(5);
+  for(let i=0;i<4;i++)await next();
+  const review=page.locator('.review-category').nth(1);await expect(review.getByRole('heading',{name:'Projeto A',exact:true})).toBeVisible();await expect(review.getByRole('heading',{name:'Projeto B',exact:true})).toBeVisible();for(const brand of ['Marca Á','Marca B','Marca C','Marca D','Marca E'])await expect(review.getByText(brand,{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Confirmar e enviar',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Confirmar envio',exact:true}).click();await expect(page.getByRole('heading',{name:'Radar Comercial enviado com sucesso!'})).toBeVisible();
+  const records=(await fixture.pool.query("SELECT c.nome_conta,array_agg(a.nome ORDER BY a.ordem) AS anunciantes FROM contas_radar c JOIN projetos_anunciantes a ON a.conta_id=c.id JOIN respostas_semanais r ON r.id=c.resposta_id WHERE r.semana_id=$1 AND r.executivo_id=$2 GROUP BY c.id ORDER BY c.nome_conta",[ids.current,ids.executives[0]])).rows;
+  expect(records).toEqual([{nome_conta:'Projeto A',anunciantes:['Marca Á','Marca B','Marca C','Marca D']},{nome_conta:'Projeto B',anunciantes:['Marca E']}]);
+  await fixture.pool.query('UPDATE automacao_config SET habilitada=true');
+  const config=readMailConfig({NODE_ENV:'test',EMAIL_MODE:'test',SMTP_ENABLED:'true',AUTOMATION_ENABLED:'true',DATABASE_URL:process.env.TEST_DATABASE_URL,SMTP_HOST:'mock.invalid',SMTP_FROM_EMAIL:'radar@example.com',SMTP_TEST_RECIPIENTS:'test@example.com',PUBLIC_APP_URL:'http://localhost:5175'});
+  const sent:OutgoingMail[]=[];expect(await processOne(fixture.pool,config,{verify:async()=>{},send:async mail=>{sent.push(mail);return {accepted:mail.to,messageId:mail.messageId};}})).toBe('sent');expect(sent).toHaveLength(1);expect(sent[0]!.to).toEqual(['test@example.com']);
+  for(const text of ['Projeto A','Projeto B','Marca Á','Marca B','Marca C','Marca D','Marca E']){expect(sent[0]!.text).toContain(text);expect(sent[0]!.html).toContain(text);}
+});
+test('projetos: categoria opcional vazia avança sem exigir anunciante',async({page})=>{
+  await page.goto('/formulario');await page.getByLabel('Selecione seu nome').selectOption(ids.executives[0]!);await page.getByRole('button',{name:'Próxima pergunta'}).click();await expect(page.getByLabel('Nome do projeto especial')).toHaveCount(0);await page.getByRole('button',{name:'Próxima pergunta'}).click();await expect(page.locator('.radar-wizard>header h2')).toHaveText('Contas travadas');
+});
 test('v2: rascunho privado persiste e revisão exige clique explícito',async({page,context})=>{
   await session(context,'exec@example.com');await page.goto('/formulario');
   const select=page.getByLabel('Selecione seu nome');if(await select.isEnabled())await select.selectOption(ids.executives[0]!);
@@ -27,19 +63,28 @@ test('v2: rascunho privado persiste e revisão exige clique explícito',async({p
   await expect(page.getByRole('status').filter({hasText:'Rascunho salvo com segurança.'})).toBeVisible();
   await page.reload();await page.getByLabel('Selecione seu nome').selectOption(ids.executives[0]!);await expect(page.getByLabel('Nome da conta ou anunciante')).toHaveValue('Rascunho fictício persistente');
   for(let i=0;i<5;i++)await page.getByRole('button',{name:'Próxima pergunta'}).click();
-  await expect(page.getByRole('heading',{name:'Revise antes de enviar'})).toBeVisible();await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Revise suas respostas'})).toBeVisible();await expect(page.getByRole('dialog')).toHaveCount(0);
   expect((await fixture.pool.query('SELECT count(*)::int n FROM respostas_semanais WHERE semana_id=$1 AND executivo_id=$2',[ids.current,ids.executives[0]])).rows[0].n).toBe(0);
-  await page.getByRole('button',{name:'Confirmar revisão e enviar',exact:true}).click();await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button',{name:'Confirmar e enviar',exact:true}).click();await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button',{name:'Revisar',exact:true}).click();
+  await page.getByLabel('Selecione seu nome').selectOption(ids.executives[10]!);
+  await page.getByRole('dialog').getByRole('button',{name:'Confirmar',exact:true}).click();
+  await expect(page.getByLabel('Nome da conta ou anunciante')).toHaveCount(0);
+  await page.getByLabel('Selecione seu nome').selectOption(ids.executives[0]!);
+  await expect(page.getByLabel('Nome da conta ou anunciante')).toHaveValue('Rascunho fictício persistente');
 });
 async function captureForm(page:Page,name:string){
   await mkdir('.test-artifacts/screenshots',{recursive:true});
+  await page.evaluate(()=>document.fonts.ready);
   for(const [width,height] of [[360,800],[390,844],[768,1024],[1024,768],[1280,720],[1366,768],[1920,1080],[2560,1440]]){
     await page.setViewportSize({width:width!,height:height!});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),name).toBe(false);
     await page.screenshot({path:`.test-artifacts/screenshots/${name}-${width}x${height}.png`,fullPage:true});
+    if(await page.locator('.radar-wizard[data-review-ready=true]').count())await page.locator('.radar-wizard').screenshot({path:`.test-artifacts/screenshots/review-only-${name}-${width}x${height}.png`});
   }
   await page.setViewportSize({width:1366,height:768});
   const result=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+  await writeFile(`.test-artifacts/accessibility-${name}.json`,JSON.stringify(result.violations,null,2));
   expect(result.violations.filter(v=>['critical','serious'].includes(v.impact??''))).toEqual([]);
 }
 test('autenticação dos três perfis, persistência, permissões, logout e credenciais inválidas',async({page,context})=>{
@@ -64,14 +109,23 @@ test('formulário geral: cinco categorias, finanças, falha de rede preserva ras
   await page.goto('/formulario');await page.getByLabel('Selecione seu nome').selectOption(ids.executives[0]!);await expect(page.locator('.account-editor')).toBeVisible();const cards=page.locator('.category-card');
   for(let i=0;i<5;i++){const card=cards.first();await card.getByRole('button',{name:'Adicionar conta'}).click();await card.getByLabel(i===1?'Nome do projeto especial':'Nome da conta ou anunciante').fill(`Conta E2E ${i}`);await card.getByLabel('Observação (opcional)').fill('Ficticio');if(i===1){await page.getByLabel('Anunciantes do projeto').fill('Marca Ficticia');await page.getByRole('button',{name:'Adicionar anunciante',exact:true}).click();}if(i===3){await page.getByLabel('Valor atual (R$)',{exact:true}).fill('100,00');await page.getByLabel('Possível aumento (R$)').fill('50,00');}await page.getByRole('button',{name:'Próxima pergunta'}).click();}
   await captureForm(page,'formulario-preenchido');
-  await page.route('**/api/public/radar/respostas',route=>route.abort());await page.getByRole('button',{name:'Confirmar revisão e enviar',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Confirmar envio'}).click();await expect(page.getByRole('alert')).toContainText('Não foi possível conectar');await expect(page.getByRole('heading',{name:'Conta E2E 0'})).toBeVisible();await page.unroute('**/api/public/radar/respostas');await page.getByRole('button',{name:'Confirmar revisão e enviar',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Confirmar envio'}).click();await expect(page.getByRole('heading',{name:'Radar Comercial enviado com sucesso!'})).toBeVisible();await page.reload();await page.getByLabel('Selecione seu nome').selectOption(ids.executives[0]!);await expect(page.getByText(/Seu Radar Comercial desta semana já foi enviado/)).toBeVisible();
+  for(let category=0;category<5;category++){
+    await page.locator('.review-category').nth(category).getByRole('button',{name:/Editar/}).click();
+    await expect(page.getByLabel(category===1?'Nome do projeto especial':'Nome da conta ou anunciante')).toHaveValue(`Conta E2E ${category}`);
+    for(let step=category;step<5;step++)await page.getByRole('button',{name:'Próxima pergunta'}).click();
+    for(let record=0;record<5;record++)await expect(page.getByRole('heading',{name:`Conta E2E ${record}`,exact:true})).toBeVisible();
+  }
+  await expect(page.locator('.review-totals')).toContainText('R$ 150,00');
+  await page.getByRole('button',{name:'Ativar tema escuro'}).click();await captureForm(page,'revisao-201-escuro');
+  await page.getByRole('button',{name:'Ativar tema claro'}).click();
+  await page.route('**/api/public/radar/respostas',route=>route.abort());await page.getByRole('button',{name:'Confirmar e enviar',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Confirmar envio'}).click();await expect(page.getByRole('alert')).toContainText('Não foi possível conectar');await expect(page.getByRole('heading',{name:'Conta E2E 0'})).toBeVisible();await page.unroute('**/api/public/radar/respostas');await page.getByRole('button',{name:'Confirmar e enviar',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Confirmar envio'}).click();await expect(page.getByRole('heading',{name:'Radar Comercial enviado com sucesso!'})).toBeVisible();await page.reload();await page.getByLabel('Selecione seu nome').selectOption(ids.executives[0]!);await expect(page.getByText(/Seu Radar Comercial desta semana já foi enviado/)).toBeVisible();
   expect((await fixture.pool.query('SELECT count(*)::int n FROM respostas_semanais WHERE semana_id=$1 AND executivo_id=$2',[ids.current,ids.executives[0]])).rows[0].n).toBe(1);
 });
-test('formulário individual: fragmento removido, cookie, reaproveitamento próprio e uso único',async({page,context})=>{
+test('formulário individual: fragmento removido, cookie, semana vazia e uso único',async({page,context})=>{
   await fixture.pool.query("UPDATE automacao_config SET modo_formulario='INDIVIDUAL'");const p=(await fixture.pool.query('SELECT id FROM participantes_semana WHERE semana_id=$1 AND executivo_id=$2',[ids.current,ids.executives[0]])).rows[0];const auth=await transaction(fixture.pool,db=>issueAuthorization(db,p.id,ids.current,new Date(Date.now()+86400000),new Date()));
-  await page.goto(`/formulario#token=${auth.token}`);await expect(page.getByRole('heading',{name:'Executivo Fictício 01'})).toBeVisible();expect(page.url()).not.toContain('token');expect((await context.cookies()).find(c=>c.name==='radar_form_authorization')?.httpOnly).toBe(true);await expect(page.getByText('As informações da sua última resposta foram carregadas. Revise e atualize os registros antes de enviar.')).toBeVisible();await expect(page.getByLabel('Selecione seu nome')).toHaveCount(0);expect((await fixture.pool.query('SELECT utilizado_em FROM autorizacoes_formulario WHERE id=$1',[auth.id])).rows[0].utilizado_em).toBeNull();
+  await page.goto(`/formulario#token=${auth.token}`);await expect(page.getByRole('heading',{name:'Executivo Fictício 01'})).toBeVisible();expect(page.url()).not.toContain('token');expect((await context.cookies()).find(c=>c.name==='radar_form_authorization')?.httpOnly).toBe(true);await expect(page.getByLabel('Nome da conta ou anunciante')).toHaveCount(0);await expect(page.getByLabel('Selecione seu nome')).toHaveCount(0);expect((await fixture.pool.query('SELECT utilizado_em FROM autorizacoes_formulario WHERE id=$1',[auth.id])).rows[0].utilizado_em).toBeNull();
   await captureForm(page,'formulario-individual');
-  await page.locator('.category-card').first().getByLabel('Nome da conta ou anunciante').fill('Conta revisada autorizada');for(let i=0;i<5;i++)await page.getByRole('button',{name:'Próxima pergunta'}).click();await page.getByRole('button',{name:'Confirmar revisão e enviar'}).click();await page.getByRole('dialog').getByRole('button',{name:'Confirmar envio'}).click();await expect(page.getByRole('heading',{name:'Radar Comercial enviado com sucesso!'})).toBeVisible();await page.reload();await expect(page.getByRole('heading',{name:'Acesso individual'})).toBeVisible();expect((await fixture.pool.query('SELECT nome_conta FROM contas_radar c JOIN respostas_semanais r ON r.id=c.resposta_id WHERE r.semana_id=$1 AND r.executivo_id=$2 AND categoria=$3',[ids.previous,ids.executives[0],'OPORTUNIDADES'])).rows[0].nome_conta).not.toBe('Conta revisada autorizada');
+  await page.getByRole('button',{name:'Adicionar conta',exact:true}).click();await page.locator('.category-card').first().getByLabel('Nome da conta ou anunciante').fill('Conta revisada autorizada');await expect(page.getByRole('status').filter({hasText:'Rascunho salvo com segurança.'})).toBeVisible();await page.reload();await expect(page.getByLabel('Nome da conta ou anunciante')).toHaveValue('Conta revisada autorizada');for(let i=0;i<5;i++)await page.getByRole('button',{name:'Próxima pergunta'}).click();await page.getByRole('button',{name:'Confirmar e enviar'}).click();await page.getByRole('dialog').getByRole('button',{name:'Confirmar envio'}).click();await expect(page.getByRole('heading',{name:'Radar Comercial enviado com sucesso!'})).toBeVisible();await page.reload();await expect(page.getByRole('heading',{name:'Acesso individual'})).toBeVisible();expect((await fixture.pool.query('SELECT nome_conta FROM contas_radar c JOIN respostas_semanais r ON r.id=c.resposta_id WHERE r.semana_id=$1 AND r.executivo_id=$2 AND categoria=$3',[ids.previous,ids.executives[0],'OPORTUNIDADES'])).rows[0].nome_conta).not.toBe('Conta revisada autorizada');
 });
 test('dashboard, histórico e restrição do executivo em consultas diretas',async({page,context})=>{
   await session(context);await page.goto('/dashboard');await settled(page);await page.getByText('Consultar valores financeiros históricos (modelo mensal/campanha)',{exact:true}).click();await expect(page.getByText('R$ 9.000,00',{exact:false}).first()).toBeVisible();await page.goto('/historico');await settled(page);await expect(page.locator('table')).toBeVisible();await page.getByRole('button',{name:'Ver detalhes',exact:true}).first().click();await page.getByRole('link',{name:'Consultar histórico desta conta'}).click();await settled(page);await expect(page.locator('h1')).toBeVisible();await page.goto(`/historico/semanas/${ids.previous}`);await settled(page);
@@ -101,7 +155,7 @@ test('acesso expirado, envio vazio explícito e navegação por teclado',async({
   const p=(await fixture.pool.query('SELECT id FROM participantes_semana WHERE semana_id=$1 AND executivo_id=$2',[ids.current,ids.executives[0]])).rows[0];
   const auth=await transaction(fixture.pool,db=>issueAuthorization(db,p.id,ids.current,new Date(Date.now()-1000),new Date(Date.now()-2000)));
   await page.goto(`/formulario#token=${auth.token}`);await expect(page.getByRole('heading',{name:'Acesso individual'})).toBeVisible();await expect(page.locator('.account-editor')).toHaveCount(0);
-  await fixture.pool.query("UPDATE automacao_config SET modo_formulario='GERAL'");await page.goto('/formulario');await page.getByLabel('Selecione seu nome').selectOption(ids.executives[0]!);await expect(page.locator('.account-editor')).toBeVisible();for(let i=0;i<5;i++)await page.getByRole('button',{name:'Próxima pergunta'}).click();await page.getByRole('button',{name:'Confirmar revisão e enviar',exact:true}).click();
+  await fixture.pool.query("UPDATE automacao_config SET modo_formulario='GERAL'");await page.goto('/formulario');await page.getByLabel('Selecione seu nome').selectOption(ids.executives[0]!);await expect(page.locator('.account-editor')).toBeVisible();for(let i=0;i<5;i++)await page.getByRole('button',{name:'Próxima pergunta'}).click();await page.getByRole('button',{name:'Confirmar e enviar',exact:true}).click();
   const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'Confirmar envio'}).click();await expect(page.getByRole('heading',{name:'Radar Comercial enviado com sucesso!'})).toBeVisible();
 });
 test('templates de e-mail: HTML, texto, escaping e capturas sem SMTP',async({page})=>{

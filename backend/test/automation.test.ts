@@ -10,6 +10,8 @@ import { renderMail } from '../src/email/templates.js';
 import { encryptToken,decryptToken } from '../src/email/crypto.js';
 import { classifyMailError,type MailTransport,type OutgoingMail } from '../src/email/transport.js';
 import { processOne } from '../src/email/worker.js';
+import { enqueue } from '../src/email/queue.js';
+import { createAutomation } from '../src/automation/runtime.js';
 import { automationCycle,recoverQueue } from '../src/automation/service.js';
 import { issueAuthorization,authorizedParticipant } from '../src/radar/authorization.js';
 import { groupsSchema } from '../src/radar/validation.js';
@@ -65,6 +67,80 @@ test('Etapa 06: PostgreSQL isolado, relógio controlado e transporte simulado',{
   const drain=async()=>{for(let i=0;i<10;i++)if(!await processOne(pool,config,transport,now))break;};
   const authorize=async(participant:Record<string,string>,week:Record<string,unknown>)=>transaction(pool,db=>issueAuthorization(db,participant.id!,participant.semana_id!,new Date(week.encerramento_em as string),now));
   try{
+    await t.test('2.0.1: manual antecede disparo automático e adiamento não consome tentativas nem bloqueia a fila',async()=>{
+      await reset();const {week,participants}=await open();const later=new Date(now.getTime()+3600000);
+      await pool.query('UPDATE semanas_comerciais SET disparo_em=$2 WHERE id=$1',[week.id,later]);
+      assert.equal(await processOne(pool,config,transport,now),'deferred');
+      const postponed=(await pool.query("SELECT * FROM emails_fila WHERE proxima_tentativa_em>$1",[now])).rows[0];
+      assert.equal(postponed.quantidade_tentativas,0);assert.equal(new Date(postponed.proxima_tentativa_em).getTime(),later.getTime());
+      const manual=await req('POST',`/participantes/${participants[0].id}/email`,{confirmar:true,motivo:'Antecipação manual autorizada de teste',finalidade:'SOLICITACAO_PREENCHIMENTO',solicitacao_id:randomUUID()},admin);
+      assert.equal(manual.statusCode,200,manual.body);await drain();assert.equal(sent.length,1);
+      assert.equal((await pool.query('SELECT status FROM emails_fila WHERE id=$1',[manual.json().id])).rows[0].status,'ENVIADO');
+      assert.equal(await processOne(pool,config,transport,now),false);
+      assert.equal((await pool.query("SELECT sum(quantidade_tentativas)::int n FROM emails_fila WHERE origem='AUTOMATICA'")).rows[0].n,0);
+      now=later;await cycle();await drain();assert.equal(sent.length,3);
+      // A deliberate subsequent manual resend is still allowed and audited.
+      const resend=await req('POST',`/participantes/${participants[0].id}/email`,{confirmar:true,motivo:'Reenvio intencional autorizado de teste',finalidade:'SOLICITACAO_PREENCHIMENTO',solicitacao_id:randomUUID()},admin);
+      assert.equal(resend.statusCode,200,resend.body);await drain();assert.equal(sent.length,4);
+    });
+    await t.test('2.0.1: pendências manual e automática concorrentes geram uma única solicitação',async()=>{
+      await reset();const {week,participants}=await open();const participant=participants[0];
+      await pool.query('UPDATE participantes_semana SET envio_bloqueado=true WHERE id<>$1',[participant.id]);
+      const user=(await pool.query("SELECT id FROM usuarios WHERE email='admin@example.com'")).rows[0].id;
+      await transaction(pool,db=>enqueue(db,{semana:week.id,participante:participant.id,finalidade:'SOLICITACAO_PREENCHIMENTO',chave:`manual:${randomUUID()}`,quando:now,usuario:user,motivo:'Concorrência simulada'}));
+      await Promise.all(Array.from({length:5},()=>processOne(pool,config,transport,now)));await drain();
+      assert.equal(sent.length,1);assert.equal((await pool.query("SELECT count(*)::int n FROM emails_fila WHERE participante_id=$1 AND status='ENVIADO'",[participant.id])).rows[0].n,1);
+      assert.equal((await pool.query("SELECT status FROM emails_fila WHERE participante_id=$1 AND origem='AUTOMATICA'",[participant.id])).rows[0].status,'CANCELADO');
+      await cycle();await drain();assert.equal(sent.length,1);
+    });
+    await t.test('2.0.1: resultado indeterminado impede envio automático substituto',async()=>{
+      await reset();const {week,participants}=await open();const p=participants[0];
+      const user=(await pool.query("SELECT id FROM usuarios WHERE email='admin@example.com'")).rows[0].id;
+      const id=await transaction(pool,db=>enqueue(db,{semana:week.id,participante:p.id,finalidade:'SOLICITACAO_PREENCHIMENTO',chave:`manual:${randomUUID()}`,quando:now,usuario:user,motivo:'Teste de reconciliação'}));
+      await pool.query("UPDATE emails_fila SET status='ENVIO_INDETERMINADO' WHERE id=$1",[id]);await drain();assert.equal(sent.length,2);
+      const auto=(await pool.query("SELECT status,quantidade_tentativas,proxima_tentativa_em FROM emails_fila WHERE participante_id=$1 AND origem='AUTOMATICA'",[p.id])).rows[0];assert.equal(auto.status,'PENDENTE');assert.equal(auto.quantidade_tentativas,0);assert.ok(new Date(auto.proxima_tentativa_em)>now);
+    });
+    await t.test('2.0.1: envio automático em andamento bloqueia novo manual e reprocessamento concorrentes',async()=>{
+      await reset();const {week,participants}=await open();const p=participants[0];
+      await pool.query("UPDATE emails_fila SET status='CANCELADO' WHERE participante_id<>$1",[p.id]);
+      const user=(await pool.query("SELECT id FROM usuarios WHERE email='admin@example.com'")).rows[0].id;
+      const old=await transaction(pool,db=>enqueue(db,{semana:week.id,participante:p.id,finalidade:'SOLICITACAO_PREENCHIMENTO',chave:`manual:${randomUUID()}`,quando:now,usuario:user,motivo:'Falha sintética anterior'}));
+      await pool.query("UPDATE emails_fila SET status='FALHA_DEFINITIVA' WHERE id=$1",[old]);
+      let release!:()=>void;let started!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;});const ready=new Promise<void>(resolve=>{started=resolve;});
+      const running=processOne(pool,config,{verify:async()=>{},send:async mail=>{started();await gate;return transport.send(mail);}},now);
+      try{await ready;assert.equal(await processOne(pool,config,transport,now),false);
+        assert.equal((await req('POST',`/participantes/${p.id}/email`,{confirmar:true,motivo:'Concorrência sintética',finalidade:'SOLICITACAO_PREENCHIMENTO',solicitacao_id:randomUUID()},admin)).statusCode,409);
+        assert.equal((await req('POST',`/emails/${old}/reprocessar`,{confirmar:true,motivo:'Reprocessamento concorrente sintético'},admin)).statusCode,409);
+      }finally{release();await running;}
+      assert.equal(sent.length,1);
+    });
+    await t.test('2.0.1: métricas distinguem três adiamentos de zero envios',async()=>{
+      await reset();const {week}=await open();await pool.query("UPDATE semanas_comerciais SET disparo_em=$2 WHERE id=$1",[week.id,new Date(now.getTime()+3600000)]);
+      const events:{event:string;processed?:number;sent?:number;deferred?:number}[]=[];
+      const runtime=createAutomation(pool,{config,transport,clock:()=>now,startScheduler:false,onEvent:event=>events.push(event)});
+      await runtime.tick();await runtime.stop();assert.equal(sent.length,0);assert.equal(events[0]?.processed,0);assert.equal(events[0]?.sent,0);assert.equal(events[0]?.deferred,3);
+    });
+    await t.test('2.0.1: mesmo ciclo não revisita mensagens mesmo com avanço do relógio',async()=>{
+      await reset();await pool.query("UPDATE automacao_config SET modo_formulario='INDIVIDUAL'");await open();const visited=new Set<string>();
+      for(let index=0;index<3;index++){assert.equal(await processOne(pool,{...config,individualAllowed:false},transport,now,visited),'deferred');now=new Date(now.getTime()+120000);}
+      assert.equal(await processOne(pool,{...config,individualAllowed:false},transport,now,visited),false);assert.equal(visited.size,3);assert.equal(sent.length,0);
+      assert.equal((await pool.query('SELECT sum(quantidade_tentativas)::int n FROM emails_fila')).rows[0].n,0);
+    });
+    await t.test('2.0.1: rascunho individual isolado por participante/semana e troca de cookie rejeitada',async()=>{
+      await reset();await pool.query("UPDATE automacao_config SET modo_formulario='INDIVIDUAL'");const {week,participants}=await open();
+      const cookieFor=async(index:number)=>{const auth=await authorize(participants[index],week);return String((await req('POST','/public/radar/autorizar',{token:auth.token})).headers['set-cookie']).split(';')[0]!;};
+      const first=await cookieFor(0),second=await cookieFor(1);
+      const path=`/public/radar/rascunho?participante_id=${participants[0].id}&semana_id=${week.id}`;
+      const draft=groupsSchema.parse({...empty(),OPORTUNIDADES:[{nome_conta:'Rascunho exclusivo sintético'}]});
+      assert.equal((await req('POST',path,{contas:draft,revisao:0},first)).statusCode,200);
+      assert.deepEqual((await req('GET',path,undefined,first)).json().contas,draft);
+      assert.equal((await req('GET',path,undefined,second)).statusCode,403);
+      assert.equal((await req('POST',path,{contas:draft,revisao:1},second)).statusCode,403);
+      assert.equal((await req('GET',`/public/radar/rascunho?semana_id=${randomUUID()}`,undefined,first)).statusCode,403);
+      assert.equal((await req('GET','/public/radar/rascunho',undefined,second)).json().contas,null);
+      assert.equal((await req('POST','/public/radar/resposta-autorizada',{contas:draft,confirmar:true,participante_id:participants[0].id,semana_id:week.id},second)).statusCode,403);
+      assert.deepEqual((await req('GET',path,undefined,first)).json().contas,draft);
+    });
     await t.test('cria atual/próxima, abre snapshot e é idempotente em dois ciclos concorrentes',async()=>{
       await reset();await Promise.all([cycle(),cycle()]);assert.equal((await pool.query('SELECT count(*)::int n FROM semanas_comerciais')).rows[0].n,2);assert.equal((await pool.query('SELECT count(*)::int n FROM participantes_semana')).rows[0].n,3);assert.equal((await pool.query('SELECT count(*)::int n FROM emails_fila')).rows[0].n,3);
       const before=(await pool.query('SELECT abertura_em FROM semanas_comerciais ORDER BY abertura_em')).rows;await pool.query("UPDATE configuracoes SET horario_envio='08:00'");await cycle();assert.deepEqual((await pool.query('SELECT abertura_em FROM semanas_comerciais ORDER BY abertura_em')).rows,before);
@@ -83,9 +159,9 @@ test('Etapa 06: PostgreSQL isolado, relógio controlado e transporte simulado',{
       const past=(await pool.query("INSERT INTO semanas_comerciais(ano_iso,semana_iso,data_inicio,data_fim,abertura_em,encerramento_em,timezone,status) VALUES(2026,45,'2026-11-02','2026-11-06','2026-11-06T12:00:00Z','2026-11-07T02:59:00Z','America/Sao_Paulo','ENCERRADA') RETURNING id")).rows[0];
       await transaction(pool,async db=>{await snapshot(db,past.id);const p=(await db.query('SELECT id FROM participantes_semana WHERE semana_id=$1 AND executivo_id=$2',[past.id,participant.executivo_id])).rows[0];const r=(await db.query('INSERT INTO respostas_semanais(semana_id,executivo_id,participante_id) VALUES($1,$2,$3) RETURNING id',[past.id,participant.executivo_id,p.id])).rows[0];await writeAccounts(db,r.id,participant.executivo_id,past.id,groupsSchema.parse({...empty(),OPORTUNIDADES:[{nome_conta:'Histórico próprio',observacao:'Revisar'}]}),true);});
       const auth=await authorize(participant,week);const exchanged=await req('POST','/public/radar/autorizar',{token:auth.token});assert.equal(exchanged.statusCode,200,exchanged.body);const header=String(exchanged.headers['set-cookie']);assert.match(header,/HttpOnly/i);assert.match(header,/Path=\/api\/public\/radar/);assert.match(header,/SameSite=Lax/i);const cookie=header.split(';')[0]!;
-      const loaded=await req('GET','/public/radar/autorizacao',undefined,cookie);assert.equal(loaded.statusCode,200,loaded.body);assert.equal(loaded.json().nome,participant.nome_snapshot);assert.equal(loaded.json().contas.OPORTUNIDADES[0].nome_conta,'Histórico próprio');assert.equal((await pool.query('SELECT utilizado_em FROM autorizacoes_formulario WHERE id=$1',[auth.id])).rows[0].utilizado_em,null);
+      const loaded=await req('GET','/public/radar/autorizacao',undefined,cookie);assert.equal(loaded.statusCode,200,loaded.body);assert.equal(loaded.json().nome,participant.nome_snapshot);assert.deepEqual(loaded.json().contas,empty());assert.equal(loaded.json().origem,null);assert.equal((await pool.query('SELECT utilizado_em FROM autorizacoes_formulario WHERE id=$1',[auth.id])).rows[0].utilizado_em,null);
       assert.equal((await req('POST','/public/radar/resposta-autorizada',{contas:empty(),confirmar:true,executivo_id:participants[1].executivo_id},cookie)).statusCode,400);
-      const payload={contas:loaded.json().contas,confirmar:true};const results=await Promise.all([req('POST','/public/radar/resposta-autorizada',payload,cookie),req('POST','/public/radar/resposta-autorizada',payload,cookie)]);assert.deepEqual(results.map(r=>r.statusCode).sort(),[201,403]);assert.equal((await pool.query("SELECT count(*)::int n FROM emails_fila WHERE finalidade='CONFIRMACAO_RESPOSTA'")).rows[0].n,1);assert.equal((await req('GET','/public/radar/autorizacao',undefined,cookie)).statusCode,403);
+      const payload={contas:loaded.json().contas,confirmar:true,confirmar_sem_contas:true};const results=await Promise.all([req('POST','/public/radar/resposta-autorizada',payload,cookie),req('POST','/public/radar/resposta-autorizada',payload,cookie)]);assert.deepEqual(results.map(r=>r.statusCode).sort(),[201,403]);assert.equal((await pool.query("SELECT count(*)::int n FROM emails_fila WHERE finalidade='CONFIRMACAO_RESPOSTA'")).rows[0].n,1);assert.equal((await req('GET','/public/radar/autorizacao',undefined,cookie)).statusCode,403);
       assert.equal((await req('POST','/public/radar/respostas',{semana_id:week.id,executivo_id:participants[1].executivo_id,contas:empty(),confirmar_sem_contas:true})).statusCode,403);
     });
     await t.test('tokens inválidos, revogados, expirados, inativos e coletas suspensas são recusados',async()=>{

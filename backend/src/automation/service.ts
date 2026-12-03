@@ -20,7 +20,7 @@ export async function shiftWeekAutomation(db:PoolClient,id:string,oldStart:Date|
     lembrete_em=CASE WHEN lembrete_em+$4*interval '1 millisecond'<$3::timestamptz THEN lembrete_em+$4*interval '1 millisecond' ELSE NULL END WHERE id=$1`,[id,oldStart,end,shift]);
   await db.query(`UPDATE emails_fila q SET agendado_em=CASE WHEN q.finalidade='LEMBRETE_PREENCHIMENTO' THEN COALESCE(s.lembrete_em,s.encerramento_em) ELSE s.disparo_em END,
     proxima_tentativa_em=CASE WHEN q.finalidade='LEMBRETE_PREENCHIMENTO' THEN COALESCE(s.lembrete_em,s.encerramento_em) ELSE s.disparo_em END FROM semanas_comerciais s
-    WHERE q.semana_id=s.id AND s.id=$1 AND q.finalidade IN ('SOLICITACAO_PREENCHIMENTO','LEMBRETE_PREENCHIMENTO') AND q.status IN ('PENDENTE','FALHA_TEMPORARIA')`,[id]);
+    WHERE q.semana_id=s.id AND s.id=$1 AND q.origem='AUTOMATICA' AND q.finalidade IN ('SOLICITACAO_PREENCHIMENTO','LEMBRETE_PREENCHIMENTO') AND q.status IN ('PENDENTE','FALHA_TEMPORARIA')`,[id]);
   await db.query('UPDATE autorizacoes_formulario SET expira_em=LEAST(expira_em,$2::timestamptz) WHERE semana_id=$1 AND revogado_em IS NULL AND utilizado_em IS NULL',[id,end]);
 }
 export async function recoverQueue(db:PoolClient,now:Date){
@@ -57,9 +57,9 @@ export async function automationCycle(db:PoolClient,config:MailConfig,now:Date){
     await logTask(db,week.id,'ABERTURA_COLETA',`abertura:${week.id}`,now,1);
     const reminder=operational.lembrete_habilitado&&actual.lembrete_habilitado&&actual.lembrete_em&&new Date(actual.lembrete_em)<=now;
     if(new Date(actual.disparo_em)>now&&!reminder)continue;
-    if(reminder)await db.query(`UPDATE emails_fila SET status='CANCELADO',segredo_temporario=NULL,ultimo_erro='Substituída pelo lembrete na recuperação.',atualizado_em=$2 WHERE semana_id=$1 AND finalidade='SOLICITACAO_PREENCHIMENTO' AND status IN ('PENDENTE','FALHA_TEMPORARIA')`,[week.id,now]);
+    if(reminder)await db.query(`UPDATE emails_fila SET status='CANCELADO',segredo_temporario=NULL,ultimo_erro='Substituída pelo lembrete na recuperação.',atualizado_em=$2 WHERE semana_id=$1 AND finalidade='SOLICITACAO_PREENCHIMENTO' AND origem='AUTOMATICA' AND status IN ('PENDENTE','FALHA_TEMPORARIA')`,[week.id,now]);
     const participants=(await db.query(`SELECT p.id FROM participantes_semana p JOIN executivos e ON e.id=p.executivo_id WHERE p.semana_id=$1 AND NOT p.dispensado AND NOT p.envio_bloqueado AND e.ativo AND NOT EXISTS(SELECT 1 FROM respostas_semanais r WHERE r.participante_id=p.id)`,[week.id])).rows;
-    let count=0;for(const participant of participants){const purpose=reminder?'LEMBRETE_PREENCHIMENTO':'SOLICITACAO_PREENCHIMENTO';const id=await enqueue(db,{semana:week.id,participante:participant.id,finalidade:purpose,chave:`${purpose}:${week.id}:${participant.id}`,quando:now});if(id){count++;queued++;}}
+    let count=0;for(const participant of participants){const purpose=reminder?'LEMBRETE_PREENCHIMENTO':'SOLICITACAO_PREENCHIMENTO';if(!reminder&&(await db.query("SELECT 1 FROM emails_fila WHERE participante_id=$1 AND semana_id=$2 AND finalidade='SOLICITACAO_PREENCHIMENTO' AND status IN ('ENVIADO','ENVIO_INDETERMINADO','PROCESSANDO','PENDENTE','FALHA_TEMPORARIA')",[participant.id,week.id])).rowCount)continue;const id=await enqueue(db,{semana:week.id,participante:participant.id,finalidade:purpose,chave:`${purpose}:${week.id}:${participant.id}`,quando:now});if(id){count++;queued++;}}
     await logTask(db,week.id,reminder?'LEMBRETE':'DISPARO_INICIAL',`${reminder?'lembrete':'disparo'}:${week.id}`,now,count);
   }
   const closed=(await db.query("SELECT id FROM semanas_comerciais WHERE status='ENCERRADA' AND encerramento_em<=$1 AND encerramento_em>$1::timestamptz-interval '8 days'",[now])).rows;

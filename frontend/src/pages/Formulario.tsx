@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
 import { api, ApiError } from '../api';
@@ -17,12 +17,15 @@ export function FormularioGeral({lockedExecutive}:{lockedExecutive?:string}) {
   const canReuse = auth.user?.perfil === 'EXECUTIVO' && auth.user.executivo_id === selected;
   const total = categories.reduce((sum,category) => sum+groups[category].length,0);
   const name = participants.data?.find(item => item.id===selected)?.nome ?? '';
+  const scope=`${week?.id??''}:${selected}:${auth.user?.id??''}`;
+  const [loadedScope,setLoadedScope]=useState(scope);const sending=useRef(false);
+  if(loadedScope!==scope){setLoadedScope(scope);setGroups(emptyGroups());setEligible(false);setAnswered(false);setConfirm(false);setReceipt(null);setUncertain(false);setReuse(false);setEditorVersion(version=>version+1);}
   useEffect(() => {
     if (!selected || !week) { setEligible(false); return; }
     const controller = new AbortController(); setChecking(true); setError(''); setEligible(false);
     api<{ apto: boolean; respondeu: boolean }>(`/public/radar/status/${selected}?semana_id=${week.id}`,{ signal: controller.signal }).then(result => { if (!controller.signal.aborted) { setEligible(result.apto); setAnswered(result.respondeu); } }).catch(error => { if (!controller.signal.aborted) setError(errorMessage(error)); }).finally(() => { if (!controller.signal.aborted) setChecking(false); });
     return () => controller.abort();
-  },[selected,week?.id,week?.status]);
+  },[selected,week?.id,week?.status,auth.user?.id]);
   const verify = async () => {
     if (!week) return;
     setChecking(true); setError('');
@@ -31,11 +34,11 @@ export function FormularioGeral({lockedExecutive}:{lockedExecutive?:string}) {
     finally { setChecking(false); }
   };
   const send = async () => {
-    if (!week || busy || (total===0 && !emptyConfirmed)) return;
-    setBusy(true); setError('');
+    if (!week || sending.current || busy || (total===0 && !emptyConfirmed)) return;
+    sending.current=true;setBusy(true); setError('');
     try { const result = await api<Receipt>(canReuse ? '/radar/respostas' : '/public/radar/respostas',{ method: 'POST',body: JSON.stringify({ semana_id: week.id,executivo_id: selected,contas: groups,confirmar_sem_contas: total===0 }) }); setReceipt(result); setConfirm(false); }
     catch(error) { setConfirm(false); setError(errorMessage(error)); if (error instanceof ApiError && (error.status===0 || error.status>=500 || error.status===409)) { setUncertain(true); const status=await verify(); if(!status?.respondeu)setError(errorMessage(error)); } }
-    finally { setBusy(false); }
+    finally { sending.current=false;setBusy(false); }
   };
   const beforeSend = (event: FormEvent) => { event.preventDefault(); if(!event.currentTarget.querySelector('[data-review-ready="true"]'))return;try { validateGroups(groups); setEmptyConfirmed(false); setConfirm(true); } catch(error) { setError(errorMessage(error)); } };
   const select = (value: string) => { setSelected(value); setGroups(emptyGroups()); setEditorVersion(version => version+1); setAnswered(false); setUncertain(false); setError(''); };
@@ -46,7 +49,7 @@ export function FormularioGeral({lockedExecutive}:{lockedExecutive?:string}) {
       : <><section className="panel form-section"><Field label="Selecione seu nome"><select value={selected} disabled={!!lockedExecutive || busy || uncertain} onChange={event => total>0 ? setSelectionChange(event.target.value) : select(event.target.value)}><option value="">Selecione um executivo</option>{participants.data?.map(item => <option key={item.id} value={item.id}>{item.nome}</option>)}</select></Field><p className="help">{lockedExecutive ? 'Identidade vinculada à sua conta autenticada.' : 'O formulário não exige login. A seleção do nome não verifica a identidade de quem preenche.'}</p></section>
         {checking && <Loading />}{answered ? <Feedback success={already} /> : selected && eligible && <form onSubmit={beforeSend} className="radar-form">
           {canReuse ? <button type="button" onClick={() => setReuse(true)}>Reaproveitar minha última resposta</button> : <p className="help">O reaproveitamento de respostas anteriores não está disponível no acesso público. Seus dados históricos permanecem protegidos.</p>}
-          <Wizard key={`${selected}-${week.id}-${editorVersion}`} value={groups} onChange={setGroups} disabled={busy || uncertain || checking} draftPath={canReuse?`/radar/rascunho/${week.id}`:undefined}/>
+          <Wizard key={`${selected}-${week.id}-${editorVersion}`} week={week} executive={name} value={groups} onChange={setGroups} disabled={busy || uncertain || checking} draftPath={canReuse?`/radar/rascunho/${week.id}?executivo_id=${selected}`:undefined}/>
 
         </form>}
         {selected && !answered && !checking && (!eligible || uncertain) && <div className="panel form-section"><p>{uncertain ? 'Não foi possível confirmar o resultado do envio. Seus dados foram mantidos. Verifique antes de tentar novamente.' : 'Verifique se você está apto a responder esta coleta.'}</p><button disabled={checking} onClick={() => void verify()}>Verificar situação do envio</button></div>}

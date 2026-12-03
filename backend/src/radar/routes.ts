@@ -19,6 +19,8 @@ export async function registerRadar(app: FastifyInstance, pool: Pool, guards: { 
   for(const method of ['GET','POST'] as const)app.route({method,url:'/radar/rascunho/:id',preHandler:guards.authenticate,bodyLimit:1024*1024,handler:request=>run(async db=>{
     const user=request.usuario!;
     if(user.perfil!=='EXECUTIVO'||!user.executivo_id)throw new HttpError(403,'Rascunhos pertencem ao executivo autenticado.');
+    const scope=z.object({executivo_id:uuid.optional()}).strict().parse(request.query);
+    if(scope.executivo_id&&scope.executivo_id!==user.executivo_id)throw new HttpError(403,'O participante do rascunho não corresponde à sessão atual.');
     const participant=await draftParticipant(db,params(request).id,user.executivo_id,new Date());
     return method==='GET'?readDraft(db,participant):saveDraft(db,participant,draftSchema.parse(request.body));
   },request,false)});

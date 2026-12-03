@@ -35,7 +35,9 @@ export const increment = (account: Account) => {
 export function validateGroups(groups: Groups) {
   for (const category of categories) for (const account of groups[category]) {
     if(category==='PROJETOS_ESPECIAIS'){
+      if(!account.nome_conta.trim())throw new Error('Informe o nome do projeto especial.');
       const names=(account.anunciantes??[]).map(value=>value.trim().replace(/\s+/g,' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase());
+      if(!names.length)throw new Error(`Informe pelo menos um anunciante para o projeto “${account.nome_conta}”.`);
       if(!names.length||names.some(name=>!name)||new Set(names).size!==names.length)throw new Error('Informe anunciantes sem nomes vazios ou duplicados em cada projeto.');
     }
     if (!account.nome_conta.trim()) throw new Error(`Informe o nome de cada conta em ${labels[category]}.`);
@@ -48,4 +50,11 @@ export function groupAccounts(accounts: Account[]): Groups {
     if (account.categoria) groups[account.categoria].push({ modelo_financeiro:account.modelo_financeiro,valor_atual:account.valor_atual,possivel_aumento:account.possivel_aumento,anunciantes:account.anunciantes,nome_conta: account.nome_conta, observacao: account.observacao, valor_atual_mensal: account.valor_atual_mensal, valor_potencial_mensal: account.valor_potencial_mensal, valor_campanha: account.valor_campanha, conta_origem_id: account.conta_origem_id });
   }
   return groups;
+}
+
+export function sumReviewValues(values:(string|null|undefined)[]){
+  const informed=values.filter((value):value is string=>value!=null);
+  if(!informed.length)return null;
+  const cents=informed.reduce((sum,value)=>sum+toCents(value),0n);
+  return `${cents/100n}.${(cents%100n).toString().padStart(2,'0')}`;
 }

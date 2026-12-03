@@ -6,10 +6,22 @@ import {defaultSchedule} from '../src/radar/time.js';
 import {groupsSchema} from '../src/radar/validation.js';
 import {spreadsheetText} from '../src/analytics/export.js';
 import {renderMail} from '../src/email/templates.js';
+import {sumReviewValues,potentialTotal,growth,currency} from '../../frontend/src/radar/model.js';
 import pg from 'pg';
 import {randomUUID} from 'node:crypto';
 import {readFile,readdir} from 'node:fs/promises';
 const empty=()=>({OPORTUNIDADES:[],PROJETOS_ESPECIAIS:[],CONTAS_TRAVADAS:[],POTENCIAL_INVESTIMENTO:[],NOVAS_CONTAS_RADAR:[]});
+test('2.0.1: resumo financeiro diferencia ausência, zero, valores parciais e centavos exatos',()=>{
+  assert.equal(sumReviewValues([]),null);assert.equal(sumReviewValues([null,undefined]),null);
+  assert.equal(sumReviewValues(['0.00',null]),'0.00');assert.equal(sumReviewValues(['0.10','0.20']),'0.30');
+  assert.equal(sumReviewValues(['99999999999999.99','0.01']),'100000000000000.00');
+  const base={nome_conta:'Teste',observacao:null,valor_atual_mensal:null,valor_potencial_mensal:null,valor_campanha:null,conta_origem_id:null};
+  assert.equal(potentialTotal({...base,valor_atual:'0.00',possivel_aumento:null}),null);
+  assert.equal(potentialTotal({...base,valor_atual:'0.00',possivel_aumento:'0.00'}),'0.00');
+  assert.equal(growth({...base,valor_atual:'0.00',possivel_aumento:'10.00'}),null);
+  assert.equal(growth({...base,valor_atual:'100.00',possivel_aumento:'50.00'}),50);
+  assert.equal(currency(null),'Não informado');assert.equal(currency('0.00'),'R$ 0,00');
+});
 test('v2: reiniciar aplicação compatível preserva schema, financeiro e projetos',async()=>{
   const fixture=await scenario(process.env.TEST_DATABASE_URL!);await fixture.reset();
   const response=(await fixture.pool.query('SELECT id FROM respostas_semanais LIMIT 1')).rows[0].id;
@@ -72,6 +84,8 @@ test('v2: PostgreSQL isolado, rascunhos privados, envio, BI e exportação',asyn
     const cookie=await login('exec@example.com');const auth={...headers,cookie};
     const path=`/api/radar/rascunho/${ids.current}`;
     assert.equal((await app.inject({url:path})).statusCode,401);
+    assert.equal((await app.inject({url:`${path}?executivo_id=${ids.executives[1]}`,headers:auth})).statusCode,403);
+    assert.equal((await app.inject({url:`/api/radar/rascunho/${ids.previous}?executivo_id=${ids.executives[0]}`,headers:auth})).statusCode,403);
     const initial=await app.inject({url:path,headers:auth});assert.equal(initial.statusCode,200);assert.equal(initial.json().revisao,0);
     const groups=groupsSchema.parse({...empty(),PROJETOS_ESPECIAIS:[{nome_conta:'Projeto fictício',anunciantes:['Anunciante A','Anunciante B']}],POTENCIAL_INVESTIMENTO:[{nome_conta:'Conta fictícia',modelo_financeiro:2,valor_atual:'50000',possivel_aumento:'20000'}]});
     const saved=await app.inject({method:'POST',url:path,headers:auth,payload:{revisao:0,contas:groups}});assert.equal(saved.statusCode,200);assert.equal(saved.json().revisao,1);
