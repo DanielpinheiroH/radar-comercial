@@ -6,6 +6,8 @@ import { initializeWeekAutomation,shiftWeekAutomation } from '../automation/serv
 import { reconcileEmailState } from '../email/queue.js';
 import { draftSchema,draftParticipant,readDraft,saveDraft } from './drafts.js';
 import { transaction } from '../security.js';
+import { collections, selection } from './commercial.js';
+import { commercialWorkbook } from './workbook.js';
 import { defaultSchedule, localInstant } from './time.js';
 import { confirmSchema, groupsSchema, localDateTime, newWeekSchema, submissionSchema } from './validation.js';
 import { reusePrevious, audit, checkInterval, currentWeek, metrics, must, publicWeek, responseById, snapshot, submit, syncWeeks, weekById, weekColumns, writeAccounts } from './service.js';
@@ -41,6 +43,14 @@ export async function registerRadar(app: FastifyInstance, pool: Pool, guards: { 
   app.post('/public/radar/respostas', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } }, bodyLimit: 1024 * 1024 }, async (request, reply) => {
     const input = submissionSchema.parse(request.body);
     return reply.code(201).send(await run(async db => { if((await db.query("SELECT modo_formulario FROM automacao_config WHERE id=1")).rows[0].modo_formulario!=='GERAL') throw new HttpError(403,'Acesse o link individual recebido por e-mail ou entre com sua conta de executivo.'); return submit(db,input,null); }));
+  });
+  app.get('/semanas/exportar', { preHandler: guards.admin, config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }, async (request,reply) => {
+    const filter=selection.parse(request.query);
+    const report=await transaction(pool,db=>collections(db,filter),request);
+    const file=await commercialWorkbook(report);
+    return reply.header('Cache-Control','private, no-store')
+      .header('Content-Disposition', 'attachment; filename="'+report.filename+'"')
+      .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(file);
   });
   app.get('/semanas', { preHandler: guards.admin }, request => run(async db => {
     const weeks = (await db.query(`SELECT ${weekColumns} FROM semanas_comerciais s ORDER BY s.data_inicio DESC`)).rows;

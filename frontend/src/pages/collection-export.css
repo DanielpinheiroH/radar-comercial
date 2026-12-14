@@ -1,0 +1,10 @@
+.collection-actions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+.collection-export { min-width:0; max-width:100%; }
+.collection-export button.excel-button { background:#15803d; border-color:#15803d; color:white; white-space:normal; }
+.collection-export button.excel-button:hover { background:#166534; }
+dialog.excel-dialog { width:min(440px,94vw); text-align:left; }
+.excel-dialog form { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+.excel-dialog .form-actions { flex-wrap:wrap; }
+@media(max-width:600px) {
+  .collection-actions,.collection-export,.collection-actions>button,.collection-export .excel-button { width:100%; }
+}
