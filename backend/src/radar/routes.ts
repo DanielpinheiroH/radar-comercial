@@ -8,6 +8,7 @@ import { draftSchema,draftParticipant,readDraft,saveDraft } from './drafts.js';
 import { transaction } from '../security.js';
 import { collections, selection } from './commercial.js';
 import { commercialWorkbook } from './workbook.js';
+import { commercialPdf } from './pdf.js';
 import { defaultSchedule, localInstant } from './time.js';
 import { confirmSchema, groupsSchema, localDateTime, newWeekSchema, submissionSchema } from './validation.js';
 import { reusePrevious, audit, checkInterval, currentWeek, metrics, must, publicWeek, responseById, snapshot, submit, syncWeeks, weekById, weekColumns, writeAccounts } from './service.js';
@@ -17,6 +18,16 @@ const uuid = z.string().uuid();
 const params = (request: FastifyRequest) => z.object({ id: uuid, participanteId: uuid.optional(), respostaId: uuid.optional() }).parse(request.params);
 const rate = { rateLimit: { max: 120, timeWindow: '1 minute' } };
 export async function registerRadar(app: FastifyInstance, pool: Pool, guards: { admin: Guard; authenticate: Guard }) {
+  const readWeek:Guard=async request=>{
+    await guards.authenticate(request);
+    if(!['ADMIN','CONSULTA'].includes(request.usuario!.perfil))throw new HttpError(403,'Acesso não permitido.');
+  };
+  const readCollection=<T>(fn:(db:PoolClient)=>Promise<T>,request:FastifyRequest)=>transaction(pool,async db=>{
+    const role=request.usuario!.perfil;
+    if(role==='ADMIN'){await syncWeeks(db);const result=await fn(db);await reconcileEmailState(db,new Date());return result;}
+    if(role!=='CONSULTA')throw new HttpError(403,'Acesso não permitido.');
+    return fn(db);
+  },request,false);
   const run = <T>(fn: (db: PoolClient) => Promise<T>, request?: FastifyRequest, admin = true) => transaction(pool, async db => { await syncWeeks(db); const result=await fn(db); await reconcileEmailState(db,new Date()); return result; }, request, admin);
   for(const method of ['GET','POST'] as const)app.route({method,url:'/radar/rascunho/:id',preHandler:guards.authenticate,bodyLimit:1024*1024,handler:request=>run(async db=>{
     const user=request.usuario!;
@@ -44,15 +55,18 @@ export async function registerRadar(app: FastifyInstance, pool: Pool, guards: { 
     const input = submissionSchema.parse(request.body);
     return reply.code(201).send(await run(async db => { if((await db.query("SELECT modo_formulario FROM automacao_config WHERE id=1")).rows[0].modo_formulario!=='GERAL') throw new HttpError(403,'Acesse o link individual recebido por e-mail ou entre com sua conta de executivo.'); return submit(db,input,null); }));
   });
-  app.get('/semanas/exportar', { preHandler: guards.admin, config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }, async (request,reply) => {
+  for(const pdf of [false,true])app.get(pdf?'/semanas/exportar.pdf':'/semanas/exportar', { preHandler: readWeek, config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }, async (request,reply) => {
     const filter=selection.parse(request.query);
-    const report=await transaction(pool,db=>collections(db,filter),request);
+    const report=await transaction(pool,db=>{if(!['ADMIN','CONSULTA'].includes(request.usuario!.perfil))throw new HttpError(403,'Acesso não permitido.');return collections(db,filter);},request,false);
+    if(pdf)return reply.header('Cache-Control','private, no-store')
+      .header('Content-Disposition','attachment; filename="'+report.filename.replace(/\.xlsx$/,'.pdf')+'"')
+      .type('application/pdf').send(commercialPdf(report));
     const file=await commercialWorkbook(report);
     return reply.header('Cache-Control','private, no-store')
       .header('Content-Disposition', 'attachment; filename="'+report.filename+'"')
       .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(file);
   });
-  app.get('/semanas', { preHandler: guards.admin }, request => run(async db => {
+  app.get('/semanas', { preHandler: readWeek }, request => readCollection(async db => {
     const weeks = (await db.query(`SELECT ${weekColumns} FROM semanas_comerciais s ORDER BY s.data_inicio DESC`)).rows;
     const result=[];
     for(const week of weeks) result.push({...week,...await metrics(db,week.id)});
@@ -76,7 +90,7 @@ export async function registerRadar(app: FastifyInstance, pool: Pool, guards: { 
       return week;
     },request));
   });
-  app.get('/semanas/:id', { preHandler: guards.admin }, request => run(async db => { const week = await weekById(db,params(request).id); return { ...week, ...await metrics(db,week.id) }; },request));
+  app.get('/semanas/:id', { preHandler: readWeek }, request => readCollection(async db => { const week = await weekById(db,params(request).id); return { ...week, ...await metrics(db,week.id) }; },request));
   app.patch('/semanas/:id', { preHandler: guards.admin }, request => run(async db => {
     const input = z.object({ abertura_local: localDateTime, encerramento_local: localDateTime, confirmar: z.literal(true) }).strict().parse(request.body);
     const week = await weekById(db,params(request).id);
@@ -109,7 +123,7 @@ export async function registerRadar(app: FastifyInstance, pool: Pool, guards: { 
     await audit(db,request.usuario!.id,week.id,`${action.toUpperCase()}_COLETA`,week,after);
     return after;
   },request));
-  app.get('/semanas/:id/participantes', { preHandler: guards.admin }, request => run(async db => {
+  app.get('/semanas/:id/participantes', { preHandler: readWeek }, request => readCollection(async db => {
     const week = await weekById(db,params(request).id);
     const query = z.object({ busca: z.string().max(160).default(''), status: z.enum(['Respondido','Pendente','Dispensado']).optional() }).parse(request.query);
     return (await db.query(`SELECT p.id,p.executivo_id,p.nome_snapshot,p.dispensado,r.id AS resposta_id,r.enviado_em,
@@ -147,7 +161,7 @@ export async function registerRadar(app: FastifyInstance, pool: Pool, guards: { 
     if (input.semana_id !== params(request).id) throw new HttpError(400,'Semana da resposta inválida.');
     return reply.code(201).send(await run(db => submit(db,input,request.usuario!.id),request));
   });
-  app.get('/semanas/:id/respostas/:respostaId', { preHandler: guards.admin }, request => run(db => responseById(db,params(request).id,params(request).respostaId!),request));
+  app.get('/semanas/:id/respostas/:respostaId', { preHandler: readWeek }, request => readCollection(db => responseById(db,params(request).id,params(request).respostaId!),request));
   app.patch('/semanas/:id/respostas/:respostaId', { preHandler: guards.admin, bodyLimit: 1024 * 1024 }, request => run(async db => {
     const input = z.object({ contas: groupsSchema, confirmar: z.literal(true), atualizado_em: z.string().datetime(), autorizar_cancelada: z.boolean().optional(), motivo: z.string().trim().min(5).max(500).optional() }).strict().parse(request.body);
     const path = params(request); const week = await weekById(db,path.id); const before = await responseById(db,week.id,path.respostaId!);

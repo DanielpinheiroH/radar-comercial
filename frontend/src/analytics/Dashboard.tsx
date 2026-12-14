@@ -1,6 +1,6 @@
 import {Finance} from './Finance';
 import { lazy, Suspense, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link as RouterLink, useParams } from 'react-router-dom';
 import { BriefcaseBusiness, Target, CirclePause, TrendingUp, Radar } from 'lucide-react';
 import { useAuth } from '../auth';
 import { Feedback, Field, Table, useResource } from '../ui';
@@ -45,4 +45,11 @@ export function Dashboard({historical=false}:{historical?:boolean}) {
       </div>{historical&&<><h2>Registros da semana por categoria</h2><RecordList query={new URLSearchParams({...Object.fromEntries(scoped),ordem:params.get('ordem')??'categoria'}).toString()}/></>}
     </>)}
   </div>;
+}
+function Link(props:Parameters<typeof RouterLink>[0]){
+  if(useAuth().user?.perfil==='CONSULTA'&&String(props.to).startsWith('/historico')){
+    if(!props.className&&typeof props.children==='string'&&props.children!=='Ver todos')return <>{props.children}</>;
+    return props.className==='metric-card'?<div className="metric-card">{props.children}</div>:null;
+  }
+  return <RouterLink {...props}/>;
 }

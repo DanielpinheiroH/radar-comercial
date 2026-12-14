@@ -40,6 +40,12 @@ export async function registerRoutes(app: FastifyInstance, pool: Pool, runtime: 
     request.sessionHash = hashToken(token);
     request.usuario = (await sessionUser(pool, request.sessionHash)) ?? null;
     if (!request.usuario) throw new HttpError(401, 'Sessão inválida ou expirada.');
+    if(request.usuario.perfil==='CONSULTA'){
+      const route=request.routeOptions.url?.replace(/^\/api/,'');
+      const allowed=['/auth/me','/dashboard/comercial','/dashboard/executivos','/dashboard/comparativo','/historico/filtros','/apresentacao',
+        '/semanas','/semanas/exportar','/semanas/exportar.pdf','/semanas/:id','/semanas/:id/participantes','/semanas/:id/respostas/:respostaId'];
+      if(request.method!=='GET'||!route||!allowed.includes(route))throw new HttpError(403,'Acesso não permitido.');
+    }
   };
   const admin = async (request: FastifyRequest) => {
     await authenticate(request);

@@ -1,21 +1,10 @@
 import ExcelJS from 'exceljs';
 import { spreadsheetText } from '../analytics/export.js';
 import { HttpError } from '../validation.js';
-import { categories, cents, decimal } from './validation.js';
-import { br, type collections, type Collection, type Person } from './commercial.js';
-
-const names=['Oportunidades','Projetos especiais','Contas travadas','Potencial de investimento','Contas novas'];
+import { categories } from './validation.js';
+import { names,records,period,label,count,metrics,financeValues,groups,type collections } from './commercial.js';
 const dark='18181B', red='C8102E', gray='E4E4E7', white='FFFFFF', green='15803D';
 const percent='0.0%', money='"R$" #,##0.00';
-const records=(n:number)=>n+(n===1?' REGISTRO':' REGISTROS');
-const period=(w:Collection)=>br(w.start)+' a '+br(w.end);
-const label=(w:Collection)=>'SEMANA '+w.week+' — '+w.year;
-const count=(people:Person[])=>[...categories.map(c=>people.reduce((n,p)=>n+p.items.filter(i=>i.category===c).length,0)),people.reduce((n,p)=>n+p.items.length,0)];
-function metrics(people:Person[]){
-  const received=people.filter(p=>p.sent).length;
-  const expected=people.filter(p=>p.sent||!p.exempt).length;
-  return [expected,received,expected-received,expected?received/expected:null];
-}
 function numeric(value:string|null){
   if(value===null)return null;
   if(value.replace('.','').replace(/^0+|0+$/g,'').length>15)
@@ -92,9 +81,7 @@ export async function commercialWorkbook({rows,individual,period:scope}:Awaited<
     for(const w of rows){
       if(!individual){band(label(w),red);band(period(w),gray);}
       let subtotal=0;
-      for(const p of w.people){
-        const items=p.items.filter(i=>i.category===category);
-        if(!items.length)continue;
+      for(const {p,items} of groups(w,category)){
         band(p.name.toLocaleUpperCase('pt-BR')+' — '+records(items.length),gray);
         subtotal+=items.length;
         for(const i of items){
@@ -102,14 +89,12 @@ export async function commercialWorkbook({rows,individual,period:scope}:Awaited<
           const offset=values.length;
           if(project)values.push(i.advertisers);
           if(finance){
-            const a=i.current,b=i.increase;
-            const sum=a!==null&&b!==null?decimal(cents(a)+cents(b)):null;
-            const growth=a!==null&&b!==null&&cents(a)>0n?Number(cents(b)*10000n/cents(a))/10000:null;
+            const {a,b,sum,growth}=financeValues(i);
             values.push(numeric(a),numeric(b),numeric(sum),growth);
           }
           values.push(i.notes);
           if(legacy)values.push(i.model===1?'Histórico mensal / campanha':'Estimativa atual',numeric(i.monthly),numeric(i.target),
-            i.target!==null&&i.monthly!==null?numeric(decimal(cents(i.target)-cents(i.monthly))):null,numeric(i.campaign));
+            numeric(financeValues(i).delta),numeric(i.campaign));
           const line=row(values);
           if(finance){
             for(const pos of [1,2,3,...(legacy?[7,8,9,10]:[])])line.getCell(offset+pos).numFmt=money;

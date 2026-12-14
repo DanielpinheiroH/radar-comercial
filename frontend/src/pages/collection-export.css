@@ -8,3 +8,6 @@ dialog.excel-dialog { width:min(440px,94vw); text-align:left; }
 @media(max-width:600px) {
   .collection-actions,.collection-export,.collection-actions>button,.collection-export .excel-button { width:100%; }
 }
+.collection-export button.pdf-button { background:#C8102E; border-color:#C8102E; color:white; white-space:normal; }
+.collection-export button.pdf-button:hover { background:#a40d26; }
+@media(max-width:600px) { .collection-export .pdf-button { width:100%; } }

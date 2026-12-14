@@ -2,7 +2,7 @@ import { z } from 'zod';
 export const email = z.string().trim().toLowerCase().email().max(254);
 export const nome = z.string().trim().min(1).max(160);
 export const password = z.string().min(12, 'Use pelo menos 12 caracteres.').refine(value => Buffer.byteLength(value, 'utf8') <= 72, 'A senha deve ter no máximo 72 bytes em UTF-8.');
-export const perfil = z.enum(['ADMIN', 'GESTOR', 'EXECUTIVO']);
+export const perfil = z.enum(['ADMIN', 'GESTOR', 'EXECUTIVO', 'CONSULTA']);
 export const executivoSchema = z.object({ nome, email, ativo: z.boolean().default(true) }).strict();
 export const usuarioSchema = z.object({ nome, email, perfil, executivo_id: z.string().uuid().nullable().default(null), ativo: z.boolean().default(true) }).strict();
 const horario = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Horário inválido.');

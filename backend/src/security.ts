@@ -8,7 +8,7 @@ export const verifyPassword = (value: string, hash: string) => Buffer.byteLength
 export const hashToken = (value: string) => createHash('sha256').update(value).digest('hex');
 export const newToken = () => randomBytes(32).toString('base64url');
 export const cookieName = 'radar_session';
-export interface User { id: string; nome: string; email: string; perfil: 'ADMIN' | 'GESTOR' | 'EXECUTIVO'; executivo_id: string | null; executivo_nome: string | null; ativo: boolean }
+export interface User { id: string; nome: string; email: string; perfil: 'CONSULTA' | 'ADMIN' | 'GESTOR' | 'EXECUTIVO'; executivo_id: string | null; executivo_nome: string | null; ativo: boolean }
 declare module 'fastify' { interface FastifyRequest { usuario: User | null; sessionHash: string | null } }
 export const userColumns = 'u.id, u.nome, u.email, u.perfil, u.executivo_id, u.ativo, e.nome AS executivo_nome';
 export async function sessionUser(db: Pool | PoolClient, tokenHash: string) {

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { PoolClient } from 'pg';
 import { HttpError } from '../validation.js';
-import { categories } from './validation.js';
+import { categories,cents,decimal } from './validation.js';
 
 export const selection = z.union([
   z.object({ semana: z.string().uuid() }).strict(),
@@ -45,3 +45,25 @@ export async function collections(db:PoolClient, filter:Filter) {
   return {rows,filename,individual:!!id,period:year || (range ? br(range.inicio)+' a '+br(range.fim) : 'Todas as semanas')};
 }
 export const br=(date:string)=>date.split('-').reverse().join('/');
+
+export const names=['Oportunidades','Projetos especiais','Contas travadas','Potencial de investimento','Contas novas'];
+export const records=(n:number)=>n+(n===1?' REGISTRO':' REGISTROS');
+export const period=(w:Collection)=>br(w.start)+' a '+br(w.end);
+export const label=(w:Collection)=>'SEMANA '+w.week+' — '+w.year;
+export const count=(people:Person[])=>[...categories.map(c=>people.reduce((n,p)=>n+p.items.filter(i=>i.category===c).length,0)),people.reduce((n,p)=>n+p.items.length,0)];
+export function metrics(people:Person[]):[number,number,number,number|null]{
+  const received=people.filter(p=>p.sent).length;
+  const expected=people.filter(p=>p.sent||!p.exempt).length;
+  return [expected,received,expected-received,expected?received/expected:null];
+}
+
+export function groups(w:Collection,category:Item['category']){
+  return w.people.map(p=>({p,items:p.items.filter(i=>i.category===category)})).filter(g=>g.items.length);
+}
+export function financeValues(i:Item){
+  const a=i.current,b=i.increase;
+  const sum=a!==null&&b!==null?decimal(cents(a)+cents(b)):null;
+  const growth=a!==null&&b!==null&&cents(a)>0n?Number(cents(b)*10000n/cents(a))/10000:null;
+  const delta=i.target!==null&&i.monthly!==null?decimal(cents(i.target)-cents(i.monthly)):null;
+  return {a,b,sum,growth,delta};
+}

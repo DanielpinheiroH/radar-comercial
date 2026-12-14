@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { useLocation, Navigate, Outlet } from 'react-router-dom';
 import { api, ApiError } from './api';
 import type { Usuario } from './types';
 import { Feedback, Loading, errorMessage } from './ui';
@@ -18,9 +18,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 export function Protected({ admin = false }: { admin?: boolean }) {
   const auth = useAuth();
+  const {pathname}=useLocation();
   if (auth.loading) return <Loading />;
   if (auth.error) return <div className="auth-check"><Feedback error={auth.error} /><button onClick={auth.reload}>Tentar novamente</button></div>;
   if (!auth.user) return <Navigate to="/login" replace />;
+  if (auth.user.perfil==='CONSULTA') {
+    const allowed=/^\/(dashboard|apresentacao(?:\/exibir)?|semanas(?:\/[\da-f-]+(?:\/respostas\/[\da-f-]+)?)?)\/?$/i;
+    return allowed.test(pathname)?<Outlet/>:<Navigate to="/dashboard" replace/>;
+  }
   if (admin && auth.user.perfil !== 'ADMIN') return <div className="panel"><h2>Acesso não permitido</h2><p>Esta página é exclusiva para administradores.</p></div>;
   return <Outlet />;
 }

@@ -1,3 +1,4 @@
+import {commercialPdf} from '../src/radar/pdf.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
@@ -61,4 +62,63 @@ test('Proteção de texto, filtros incompatíveis, datas e recorte vazio',async(
   const sheets=await read([{...week,people:[{...person,items:[{...item,notes:'=SUM(A1)'}]}]}],true);
   assert.equal(sheets[4].getCell('G5').value,"'=SUM(A1)");
   assert.equal((await read([],false)).length,6);
+});
+
+async function pdfText(rows:Collection[],individual:boolean,name:string){
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const before=process.memoryUsage().rss,start=performance.now();
+  const chunks:Buffer[]=[];
+  for await(const chunk of commercialPdf({rows,individual,period:'Todas as semanas',filename:''}))chunks.push(chunk);
+  const bytes=Buffer.concat(chunks);
+  const elapsed=Math.round(performance.now()-start),rss=process.memoryUsage().rss;
+  if(process.env.RADAR_EXAMPLES==='1'){
+    await mkdir('.test-artifacts/204',{recursive:true});
+    await writeFile('.test-artifacts/204/Radar_Comercial_Exemplo_'+name+'.pdf',bytes);
+  }
+  const pdf=await getDocument({data:new Uint8Array(bytes),isEvalSupported:false}).promise;
+  console.info(name,{pages:pdf.numPages,elapsed,rss,delta:rss-before,bytes:bytes.length});
+  const pages:string[]=[];
+  for(let n=1;n<=pdf.numPages;n++){
+    const page=await pdf.getPage(n);
+    const lines=[];
+    for(const t of (await page.getTextContent()).items){
+      if(!('str' in t)||!t.str.trim())continue;
+      assert.ok(t.transform[4]>=35&&t.transform[4]+t.width<562&&t.transform[5]>5,t.str);
+      lines.push(t.str);
+    }
+    const text=lines.join(' ').replace(/\s+/g,' ');
+    assert.ok(text.includes('Pág. '+n)&&lines.length>6);
+    pages.push(text);
+  }
+  await pdf.destroy();
+  return pages.join(' ');
+}
+test('PDF semanal e consolidado preservam os registros, totais, indicadores e modelos do Excel',async()=>{
+  const demo={...week,people:week.people.map((p,i)=>i!==1?p:{...p,items:p.items.map((it,j)=>({...it,name:j?'Ateliê Ipê':'Livraria Horizonte',notes:j?'Planejamento inicial, sem investimento atual.':'Aguardando a confirmação do orçamento atual.'}))})};
+  for(const individual of [true,false]){
+    const rows=individual?[demo]:[previous,demo];
+    const text=await pdfText(rows,individual,individual?'Semanal':'Consolidado');
+    const [summary]=await read(rows,individual);
+    assert.ok(text.includes('TOTAL DE REGISTROS COMERCIAIS '+summary.getCell('F6').value));
+    let cursor=-1;
+    for(const n of ['Resumo executivo','Oportunidades','Projetos especiais','Contas travadas','Potencial para','Contas novas']){
+      const pos=text.indexOf(' — '+n);
+      assert.ok(pos>cursor,n);
+      cursor=pos;
+    }
+    assert.equal(text.split('Festival de verão').length,2);
+    for(const token of ['Loja Exemplo; Café Exemplo','R$ 1.250,25','+25%','Investimento atual —','Crescimento potencial —',individual?'Nenhum registro informado nesta categoria.':'Incremento mensal R$ 300,00'])assert.ok(text.includes(token),token);
+    if(!individual){
+      assert.ok(text.includes('75%'));
+      assert.ok(text.indexOf('TOTAL DA SEMANA 49')<text.indexOf('TOTAL DA SEMANA 50'));
+      assert.equal(text.split('Mercado Exemplo').length,3);
+    }
+  }
+});
+test('PDF extenso preserva acentos, palavras longas, cabeçalhos e todos os finais',async()=>{
+  const people=Array.from({length:36},(_,i)=>({...person,name:'Pessoa '+(i+1),items:[{...item,notes:'São João — ação & comunicação. '.repeat(110)+'Z'.repeat(500)+' FIM-'+i+'!'}]}));
+  const text=await pdfText([{...week,people}],true,'Extenso');
+  assert.ok(text.split('Envio local').length>2);
+  for(let i=0;i<36;i++)assert.ok(text.includes('FIM-'+i+'!'));
+  assert.ok(text.includes('TOTAL DA CATEGORIA / 36 REGISTROS'));
 });

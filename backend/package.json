@@ -22,19 +22,23 @@
     "@fastify/cors": "^11.1.0",
     "@fastify/helmet": "^13.0.2",
     "@fastify/rate-limit": "^10.3.0",
+    "@fontsource/inter": "^5.3.2",
     "@js-temporal/polyfill": "^0.5.1",
     "bcryptjs": "^3.0.3",
     "dotenv": "^17.2.3",
     "exceljs": "^4.4.0",
     "fastify": "^5.6.2",
     "nodemailer": "^10.6.1",
+    "pdfkit": "^0.17.2",
     "pg": "^8.16.3",
     "zod": "^4.1.12"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
     "@types/nodemailer": "^8.0.2",
+    "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.15.6",
+    "pdfjs-dist": "^4.10.38",
     "tsx": "^4.20.6"
   }
 }
