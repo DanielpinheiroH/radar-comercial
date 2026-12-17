@@ -1,0 +1,48 @@
+.confirmed-advertisers {
+  margin-top:12px; padding:10px 14px; border:1px solid var(--border,#ddd);
+  border-radius:10px; background:var(--surface,#fff); font-size:14px;
+}
+.confirmed-advertisers summary { cursor:pointer; font-weight:600; }
+.confirmed-advertisers ol {
+  margin:8px 0 0; padding-left:36px; list-style:decimal;
+  max-height:190px; overflow:auto; line-height:1.8; overflow-wrap:anywhere;
+}
+.project-advertisers { min-width:0; margin-bottom:18px; }
+.project-advertisers .advertiser-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px 14px;
+}
+.project-advertisers .advertiser-actions .help { margin:0; }
+.project-advertisers .advertiser-editor { position:relative; min-width:0; }
+.project-advertisers .advertiser-editor textarea {
+  display:block; width:100%; box-sizing:border-box; line-height:26px;
+  padding:10px 12px 10px 54px; white-space:pre; overflow:auto; resize:vertical;
+}
+.project-advertisers .advertiser-editor > span {
+  position:absolute; inset:1px auto 1px 1px; width:43px; padding:10px 8px 10px 0;
+  box-sizing:border-box; white-space:pre; overflow:hidden; text-align:right;
+  font-size:13px; line-height:26px; font-variant-numeric:tabular-nums;
+  background:var(--surface-subtle,#f4f4f5); border-right:1px solid var(--border,#ddd);
+  border-radius:9px 0 0 9px; user-select:none; pointer-events:none;
+}
+@media(max-width:600px) {
+  .radar-wizard:has(.project-advertisers) .wizard-actions {
+    position:static;
+    display:grid;
+    grid-template-columns:auto auto minmax(0,1fr);
+    gap:6px;
+    background:transparent;
+  }
+  .radar-wizard:has(.project-advertisers) .wizard-actions button {
+    padding:10px 8px;
+    font-size:13px;
+    white-space:normal;
+    justify-self:end;
+  }
+  .radar-wizard:has(.project-advertisers) .wizard-actions span { font-size:12px; }
+  .project-advertisers .advertiser-actions { justify-content:center; }
+  .project-advertisers .advertiser-actions button,
+  .account-editor .category-card:has(.project-advertisers) .add-account { width:100%; }
+}

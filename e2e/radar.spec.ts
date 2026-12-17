@@ -25,23 +25,23 @@ async function settled(page:Page){await expect(page.locator('h1').first()).toBeV
 test('projetos: anunciante digitado ao avançar, múltiplos projetos, revisão, banco e confirmação simulada',async({page})=>{
   await page.goto('/formulario');await page.getByLabel('Selecione seu nome').selectOption(ids.executives[0]!);
   const next=()=>page.getByRole('button',{name:'Próxima pergunta',exact:true}).click();
-  await next();await page.getByRole('button',{name:'Adicionar conta',exact:true}).click();
+  await next();await page.getByRole('button',{name:'Adicionar projeto',exact:true}).click();
   await page.getByLabel('Anunciantes do projeto').fill('Marca Á');await next();
   await expect(page.getByLabel('Nome do projeto especial')).toBeFocused();
   expect(await page.getByLabel('Nome do projeto especial').evaluate((el:HTMLInputElement)=>el.validationMessage)).toBe('Informe o nome do projeto especial.');
   await page.getByLabel('Nome do projeto especial').fill('Projeto A');
-  await page.getByLabel('Anunciantes do projeto').fill('Marca B');await next(); // Exact reported scenario: no Enter/Add.
+  await page.getByLabel('Anunciantes do projeto').fill('Marca Á\nMarca B');await next(); // Exact reported scenario: no Enter/Add.
   await expect(page.locator('.radar-wizard>header h2')).toHaveText('Contas travadas');
   await page.getByRole('button',{name:'Voltar',exact:true}).click();
-  await page.getByLabel('Anunciantes do projeto').fill(' MARCA A ');await next();
-  await page.getByRole('button',{name:'Voltar',exact:true}).click();await expect(page.locator('.advertiser-chips li')).toHaveCount(2);
-  await page.getByLabel('Anunciantes do projeto').fill('Marca C');await page.getByRole('button',{name:'Adicionar anunciante',exact:true}).click();
-  await page.getByLabel('Anunciantes do projeto').fill('Marca D');await page.getByLabel('Anunciantes do projeto').press('Enter');
-  await page.getByRole('button',{name:'Adicionar conta',exact:true}).click();
+  await page.getByLabel('Anunciantes do projeto').fill('Marca Á\nMarca B\n MARCA A ');await next();
+  await page.getByRole('button',{name:'Voltar',exact:true}).click();await expect(page.getByLabel('Anunciantes do projeto')).toHaveValue('Marca Á\nMarca B');
+  await page.getByLabel('Anunciantes do projeto').fill('Marca Á\nMarca B\nMarca C');await page.getByRole('button',{name:'Adicionar anunciantes',exact:true}).click();
+  await page.getByLabel('Anunciantes do projeto').fill('Marca Á\nMarca B\nMarca C\nMarca D');await page.getByLabel('Anunciantes do projeto').press('Enter');
+  await page.getByRole('button',{name:'Adicionar projeto',exact:true}).click();
   await page.getByLabel('Nome do projeto especial').nth(1).fill('Projeto B');await next();
   await expect(page.getByRole('alert')).toContainText('Informe pelo menos um anunciante para o projeto “Projeto B”.');
   await page.getByLabel('Anunciantes do projeto').nth(1).fill('Marca E');await page.getByRole('button',{name:'Voltar',exact:true}).click();await next();
-  await expect(page.getByLabel('Nome do projeto especial').nth(1)).toHaveValue('Projeto B');await expect(page.locator('.advertiser-chips li')).toHaveCount(5);
+  await expect(page.getByLabel('Nome do projeto especial').nth(1)).toHaveValue('Projeto B');await expect(page.getByLabel('Anunciantes do projeto').first()).toHaveValue('Marca Á\nMarca B\nMarca C\nMarca D');
   for(let i=0;i<4;i++)await next();
   const review=page.locator('.review-category').nth(1);await expect(review.getByRole('heading',{name:'Projeto A',exact:true})).toBeVisible();await expect(review.getByRole('heading',{name:'Projeto B',exact:true})).toBeVisible();for(const brand of ['Marca Á','Marca B','Marca C','Marca D','Marca E'])await expect(review.getByText(brand,{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Confirmar e enviar',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Confirmar envio',exact:true}).click();await expect(page.getByRole('heading',{name:'Radar Comercial enviado com sucesso!'})).toBeVisible();
@@ -107,7 +107,7 @@ test('cadastros administrativos: executivo, usuário vinculado, status, senha e 
 });
 test('formulário geral: cinco categorias, finanças, falha de rede preserva rascunho e duplicidade',async({page})=>{
   await page.goto('/formulario');await page.getByLabel('Selecione seu nome').selectOption(ids.executives[0]!);await expect(page.locator('.account-editor')).toBeVisible();const cards=page.locator('.category-card');
-  for(let i=0;i<5;i++){const card=cards.first();await card.getByRole('button',{name:'Adicionar conta'}).click();await card.getByLabel(i===1?'Nome do projeto especial':'Nome da conta ou anunciante').fill(`Conta E2E ${i}`);await card.getByLabel('Observação (opcional)').fill('Ficticio');if(i===1){await page.getByLabel('Anunciantes do projeto').fill('Marca Ficticia');await page.getByRole('button',{name:'Adicionar anunciante',exact:true}).click();}if(i===3){await page.getByLabel('Valor atual (R$)',{exact:true}).fill('100,00');await page.getByLabel('Possível aumento (R$)').fill('50,00');}await page.getByRole('button',{name:'Próxima pergunta'}).click();}
+  for(let i=0;i<5;i++){const card=cards.first();await card.getByRole('button',{name:i===1?'Adicionar projeto':'Adicionar conta'}).click();await card.getByLabel(i===1?'Nome do projeto especial':'Nome da conta ou anunciante').fill(`Conta E2E ${i}`);await card.getByLabel('Observação (opcional)').fill('Ficticio');if(i===1){await page.getByLabel('Anunciantes do projeto').fill('Marca Ficticia');await page.getByRole('button',{name:'Adicionar anunciante',exact:true}).click();}if(i===3){await page.getByLabel('Valor atual (R$)',{exact:true}).fill('100,00');await page.getByLabel('Possível aumento (R$)').fill('50,00');}await page.getByRole('button',{name:'Próxima pergunta'}).click();}
   await captureForm(page,'formulario-preenchido');
   for(let category=0;category<5;category++){
     await page.locator('.review-category').nth(category).getByRole('button',{name:/Editar/}).click();
